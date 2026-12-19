@@ -26,12 +26,15 @@ export function GameDetailView({
   const [tab, setTab] = useState<Tab>("players");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  /** Arrow keys move between tabs, as a tablist is expected to. */
+  /** Arrow keys, Home and End move between tabs, as a tablist is expected to. */
   const onTabKeyDown = (e: React.KeyboardEvent, index: number) => {
-    const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!delta) return;
+    let next: number;
+    if (e.key === "ArrowRight") next = (index + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = TABS.length - 1;
+    else return;
     e.preventDefault();
-    const next = (index + delta + TABS.length) % TABS.length;
     setTab(TABS[next].id);
     tabRefs.current[next]?.focus();
   };
@@ -67,7 +70,7 @@ export function GameDetailView({
             role="tab"
             id={`tab-${t.id}`}
             aria-selected={tab === t.id}
-            aria-controls={`panel-${t.id}`}
+            aria-controls={tab === t.id ? `panel-${t.id}` : undefined}
             tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
             onKeyDown={(e) => onTabKeyDown(e, i)}
