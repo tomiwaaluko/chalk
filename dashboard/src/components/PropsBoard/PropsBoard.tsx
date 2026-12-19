@@ -196,7 +196,7 @@ function EdgeCell({ edge }: { edge: number }) {
   return (
     <span className={`inline-flex items-baseline gap-2 ${tone}`}>
       <span className="num text-[0.875rem] font-semibold">
-        {edge > 0 ? "+" : "−"}
+        {edge > 0 ? "+" : edge < 0 ? "−" : ""}
         {pct}%
       </span>
       {/* Fixed width keeps every row the same height whether or not the

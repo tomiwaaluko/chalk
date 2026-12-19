@@ -93,8 +93,8 @@ export function ProjectionRail({
         style={{
           top: (g.track - g.range) / 2,
           height: g.range,
-          left: `${at(p10)}%`,
-          width: `${at(p90) - at(p10)}%`,
+          left: `${Math.min(at(p10), at(p90))}%`,
+          width: `${Math.abs(at(p90) - at(p10))}%`,
         }}
       />
 
@@ -104,8 +104,8 @@ export function ProjectionRail({
         style={{
           top: (g.track - g.box) / 2,
           height: g.box,
-          left: `${at(p25)}%`,
-          width: `${at(p75) - at(p25)}%`,
+          left: `${Math.min(at(p25), at(p75))}%`,
+          width: `${Math.abs(at(p75) - at(p25))}%`,
           borderRadius: g.radius,
         }}
       />

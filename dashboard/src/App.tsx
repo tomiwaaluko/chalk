@@ -88,17 +88,59 @@ function ContentSkeleton() {
   );
 }
 
+function ErrorState({
+  title,
+  body,
+  onRetry,
+}: {
+  title: string;
+  body: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="rounded-md border border-dashed border-edge-down/40 px-6 py-16 text-center"
+    >
+      <p className="text-[0.9375rem] font-medium text-ink">{title}</p>
+      <p className="lede mx-auto mt-2 max-w-[46ch] text-[0.8125rem] leading-relaxed text-subtle">
+        {body}
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-5 cursor-pointer rounded border border-hairline-strong px-3 py-1.5 text-[0.8125rem] font-medium text-ink transition-colors duration-[120ms] hover:bg-surface"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
+
 /* ─── Dashboard ──────────────────────────────────────────────── */
 
 function Dashboard() {
   const [selectedGameId, setSelectedGameId] = useState<string>("");
-  const [props, setProps] = useState<OverUnderLine[]>([]);
-  const [fantasy, setFantasy] = useState<FantasyProjection[]>([]);
+  // Tagged with the game they belong to, so switching games never shows
+  // the previous game's lines while the new ones load.
+  const [props, setProps] = useState<{ gameId: string; lines: OverUnderLine[] }>({
+    gameId: "",
+    lines: [],
+  });
+  const [fantasy, setFantasy] = useState<{
+    gameId: string;
+    projections: FantasyProjection[];
+  }>({ gameId: "", projections: [] });
 
-  const { data: health } = useHealth();
+  const { data: health, isError: healthError } = useHealth();
 
   // 1. Today's game list — lightweight, renders the rail immediately.
-  const { data: todayData, isLoading: gamesLoading } = useQuery({
+  const {
+    data: todayData,
+    isLoading: gamesLoading,
+    isError: gamesError,
+    refetch: refetchGames,
+  } = useQuery({
     queryKey: ["todayGames"],
     queryFn: () => chalkApi.getTodayGames(),
     staleTime: 3 * 60 * 1000,
@@ -107,9 +149,15 @@ function Dashboard() {
 
   const todayGames = todayData?.games ?? [];
   const effectiveGameId = selectedGameId || todayGames[0]?.game_id || "";
+  const slateFailed = gamesError && !todayData;
 
   // 2. Full predictions for the selected game only.
-  const { data: selectedGame, isLoading: predictionLoading } = useQuery({
+  const {
+    data: selectedGame,
+    isLoading: predictionLoading,
+    isError: predictionError,
+    refetch: refetchPrediction,
+  } = useQuery({
     queryKey: ["game", effectiveGameId],
     queryFn: () => chalkApi.getGamePredictions(effectiveGameId),
     enabled: !!effectiveGameId,
@@ -122,6 +170,7 @@ function Dashboard() {
     if (!selectedGame || !effectiveGameId) return;
 
     let cancelled = false;
+    const gameId = effectiveGameId;
 
     async function loadDetail() {
       const allPlayers = [
@@ -133,22 +182,19 @@ function Dashboard() {
       for (const p of allPlayers.slice(0, 10)) {
         if (cancelled) return;
         try {
-          const playerProps = await chalkApi.getPlayerProps(
-            p.player_id,
-            effectiveGameId,
-          );
+          const playerProps = await chalkApi.getPlayerProps(p.player_id, gameId);
           propResults.push(...playerProps);
         } catch {
           // A missing line for one player shouldn't blank the board.
         }
       }
-      if (!cancelled) setProps(propResults);
+      if (!cancelled) setProps({ gameId, lines: propResults });
 
       try {
-        const fantasyData = await chalkApi.getGameFantasy(effectiveGameId);
-        if (!cancelled) setFantasy(fantasyData.projections);
+        const fantasyData = await chalkApi.getGameFantasy(gameId);
+        if (!cancelled) setFantasy({ gameId, projections: fantasyData.projections });
       } catch {
-        if (!cancelled) setFantasy([]);
+        if (!cancelled) setFantasy({ gameId, projections: [] });
       }
     }
 
@@ -159,6 +205,13 @@ function Dashboard() {
   }, [selectedGame, effectiveGameId]);
 
   const healthy = health?.status === "ok";
+  const healthState = healthError
+    ? "Degraded"
+    : !health
+      ? "Checking"
+      : healthy
+        ? "Live"
+        : "Degraded";
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -185,16 +238,22 @@ function Dashboard() {
               </span>
             )}
 
-            <span className="flex items-center gap-1.5" title={`API ${health?.status ?? "unknown"}`}>
+            <span
+              className="flex items-center gap-1.5"
+              title={`API ${health?.status ?? "unknown"}`}
+              role="status"
+            >
               <span
                 aria-hidden
                 className={`h-1.5 w-1.5 rounded-full ${
-                  healthy ? "bg-edge-up" : "bg-edge-down"
+                  healthState === "Checking"
+                    ? "bg-subtle"
+                    : healthState === "Live"
+                      ? "bg-edge-up"
+                      : "bg-edge-down"
                 }`}
               />
-              <span className="label text-subtle">
-                {healthy ? "Live" : "Degraded"}
-              </span>
+              <span className="label text-subtle">{healthState}</span>
             </span>
           </div>
         </div>
@@ -222,6 +281,10 @@ function Dashboard() {
                       <GameCardSkeleton />
                     </div>
                   ))
+                ) : slateFailed ? (
+                  <p className="rounded-md border border-dashed border-edge-down/40 px-3 py-6 text-center text-[0.8125rem] leading-relaxed text-subtle">
+                    Slate unavailable.
+                  </p>
                 ) : todayGames.length > 0 ? (
                   todayGames.map((g) => (
                     <div
@@ -248,13 +311,27 @@ function Dashboard() {
 
           {/* Board */}
           <main className="min-w-0 flex-1">
-            {predictionLoading || (effectiveGameId && !selectedGame) ? (
+            {predictionError && !selectedGame ? (
+              <ErrorState
+                title="Couldn't load projections for this game"
+                body="The API didn't answer. The board retries every five minutes, or you can retry now."
+                onRetry={() => refetchPrediction()}
+              />
+            ) : predictionLoading || (effectiveGameId && !selectedGame) ? (
               <ContentSkeleton />
             ) : selectedGame ? (
               <GameDetailView
                 game={selectedGame}
-                props={props}
-                fantasyProjections={fantasy}
+                props={props.gameId === effectiveGameId ? props.lines : []}
+                fantasyProjections={
+                  fantasy.gameId === effectiveGameId ? fantasy.projections : []
+                }
+              />
+            ) : slateFailed ? (
+              <ErrorState
+                title="Couldn't load today's slate"
+                body="The API didn't answer, so this is not the same as an empty slate. The board retries every five minutes, or you can retry now."
+                onRetry={() => refetchGames()}
               />
             ) : gamesLoading ? (
               <ContentSkeleton />
