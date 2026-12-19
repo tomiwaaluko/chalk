@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 TEAM_A, TEAM_B = 10, 20
 N_GAMES = 30
