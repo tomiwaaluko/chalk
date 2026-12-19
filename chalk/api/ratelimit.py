@@ -46,6 +46,12 @@ _local_counts: dict[str, int] = defaultdict(int)
 _local_window: int | None = None
 _local_lock = Lock()
 
+# After a Redis failure, count locally for this long before trying Redis again.
+# Without it every request during an outage waits out the socket timeout (in
+# the critical path of a sub-500ms p99 target) and logs its own warning.
+_REDIS_RETRY_SECONDS = 5.0
+_redis_retry_at = 0.0
+
 
 def _local_incr(key: str, window: int) -> int:
     """Increment the in-process counter for ``key``, returning the new count.
@@ -211,18 +217,27 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         window = int(now // 60)
         key = f"rl:{scope}:{_client_ip(request)}:{window}"
 
-        try:
-            redis = _get_redis()
-            # Create the key with its TTL before incrementing so a failure
-            # between the two calls can never leave a counter without expiry.
-            await redis.set(key, 0, ex=90, nx=True)
-            count = await redis.incr(key)
-        except Exception as e:
-            # Degrade to the in-process counter rather than failing open, so a
-            # Redis outage does not remove the only limit on the expensive
-            # inference endpoints. Requests are still served; they are just
-            # counted per-process.
-            log.warning("rate_limit_degraded_to_local", error=str(e))
+        global _redis_retry_at
+        count: int | None = None
+        if now >= _redis_retry_at:
+            try:
+                redis = _get_redis()
+                # Create the key with its TTL before incrementing so a failure
+                # between the two calls can never leave a counter without expiry.
+                await redis.set(key, 0, ex=90, nx=True)
+                count = await redis.incr(key)
+            except Exception as e:
+                # Degrade to the in-process counter rather than failing open, so
+                # a Redis outage does not remove the only limit on the expensive
+                # inference endpoints. Requests are still served; they are just
+                # counted per-process.
+                _redis_retry_at = now + _REDIS_RETRY_SECONDS
+                log.warning(
+                    "rate_limit_degraded_to_local",
+                    error=str(e),
+                    retry_in_seconds=_REDIS_RETRY_SECONDS,
+                )
+        if count is None:
             count = _local_incr(key, window)
 
         if count > limit:

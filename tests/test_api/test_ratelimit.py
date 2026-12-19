@@ -1,4 +1,5 @@
 """Tests for the rate-limiting middleware and cache-bypass token gate."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -80,6 +81,7 @@ def limiter_on(monkeypatch):
     fake = FakeRedisCounter()
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
     monkeypatch.setattr(ratelimit, "_get_redis", lambda: fake)
+    monkeypatch.setattr(ratelimit, "_redis_retry_at", 0.0)
     return fake
 
 
@@ -133,6 +135,7 @@ async def test_degrades_to_local_counter_when_redis_unavailable(
         raise ConnectionError("redis down")
 
     monkeypatch.setattr(ratelimit, "_get_redis", broken)
+    monkeypatch.setattr(ratelimit, "_redis_retry_at", 0.0)
     # Start from a clean slate so an earlier test's counts don't leak in.
     ratelimit._local_counts.clear()
     ratelimit._local_window = None
@@ -143,6 +146,39 @@ async def test_degrades_to_local_counter_when_redis_unavailable(
             assert (await client.get("/v1/games/today")).status_code == 200
         # Beyond it, the local counter still throttles.
         assert (await client.get("/v1/games/today")).status_code == 429
+
+
+async def test_redis_failure_backs_off_before_retrying(api_client_factory, monkeypatch):
+    """After a Redis failure, later requests skip Redis until the backoff expires.
+
+    Otherwise every request during an outage waits out the socket timeout and
+    logs its own warning.
+    """
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 100)
+    monkeypatch.setattr(ratelimit, "_redis_retry_at", 0.0)
+    ratelimit._local_counts.clear()
+    ratelimit._local_window = None
+
+    attempts = 0
+
+    def broken():
+        nonlocal attempts
+        attempts += 1
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(ratelimit, "_get_redis", broken)
+    clock = [1_000_000.0]
+    monkeypatch.setattr(ratelimit, "time", SimpleNamespace(time=lambda: clock[0]))
+
+    async with api_client_factory() as client:
+        for _ in range(3):
+            assert (await client.get("/v1/games/today")).status_code == 200
+        assert attempts == 1
+
+        clock[0] += ratelimit._REDIS_RETRY_SECONDS
+        assert (await client.get("/v1/games/today")).status_code == 200
+        assert attempts == 2
 
 
 async def test_local_counter_resets_on_window_rollover(monkeypatch):
