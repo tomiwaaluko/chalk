@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 
 from chalk.db.models import Game, Player, PlayerGameLog, TeamGameLog
 from chalk.db.session import async_session_factory
+from chalk.features.bulk import rolling_split_avg, rolling_trend_slope
 from chalk.models.player import train_player_stat_model
 from chalk.models.quantile import QUANTILE_STATS, train_quantile_models
 from chalk.models.registry import save_model, save_quantile_model
@@ -26,12 +27,19 @@ MATRIX_DIR = Path(".cache/matrices")
 ALL_SEASONS = TRAIN_SEASONS + [VALID_SEASON, TEST_SEASON]
 
 
-async def build_master_player_matrix(session, min_games: int = 100) -> pd.DataFrame:
+async def build_master_player_matrix(
+    session, min_games: int = 100, serve_parity: bool = False,
+) -> pd.DataFrame:
     """Build master feature matrix using bulk pandas rolling operations.
 
     Much faster than per-row DB queries (~2s vs ~40 min for 50 players).
+
+    serve_parity=True computes the home/away split averages and the trend
+    slopes the same way the serving features do (chalk/features/rolling.py).
+    It uses its own cache file so the default matrix is left untouched.
     """
-    cache_path = MATRIX_DIR / "fast_master_matrix.parquet"
+    cache_name = "fast_master_matrix_parity.parquet" if serve_parity else "fast_master_matrix.parquet"
+    cache_path = MATRIX_DIR / cache_name
     if cache_path.exists():
         log.info("master_matrix_cache_hit", path=str(cache_path))
         return pd.read_parquet(cache_path)
@@ -139,6 +147,16 @@ async def build_master_player_matrix(session, min_games: int = 100) -> pd.DataFr
     df["pts_trend_10g"] = df["pts_avg_5g"] - df["pts_avg_10g"]
     df["reb_trend_10g"] = df["reb_avg_5g"] - df["reb_avg_10g"]
     df["ast_trend_10g"] = df["ast_avg_5g"] - df["ast_avg_10g"]
+    if serve_parity:
+        # Same definitions as serving: last 10 games at that location, and a
+        # regression slope over the previous 10 games.
+        for split_val, split_name in [(1, "home"), (0, "away")]:
+            for col in ["pts", "reb", "ast"]:
+                df[f"{col}_avg_10g_{split_name}"] = rolling_split_avg(
+                    df, col, df["is_home"] == split_val, window=10,
+                )
+        for col in ["pts", "reb", "ast"]:
+            df[f"{col}_trend_10g"] = rolling_trend_slope(df, col, window=10)
     df["ast_to_ratio_10g"] = df["ast_avg_10g"] / df["to_committed_avg_10g"].replace(0, 1)
     df["fg3a_rate_10g"] = df["fg3a_avg_10g"] / df["fga_avg_10g"].replace(0, 1)
     df["ft_rate_10g"] = df["fta_avg_10g"] / df["fga_avg_10g"].replace(0, 1)
@@ -372,10 +390,16 @@ async def run_training(
     stats: list[str],
     skip_quantile: bool,
     min_games: int,
+    serve_parity: bool = False,
+    no_save: bool = False,
 ) -> None:
+    # Parity runs are experiments: never overwrite the committed model files.
+    no_save = no_save or serve_parity
     async with async_session_factory() as session:
         # Build master matrix using fast bulk approach
-        master_df = await build_master_player_matrix(session, min_games=min_games)
+        master_df = await build_master_player_matrix(
+            session, min_games=min_games, serve_parity=serve_parity,
+        )
 
         summary = []
 
@@ -387,21 +411,24 @@ async def run_training(
                 continue
 
             model, results = train_player_stat_model(df, stat)
-            save_model(model)
+            if not no_save:
+                save_model(model)
             summary.append(results)
 
             # Quantile models for selected stats
             if not skip_quantile and stat in QUANTILE_STATS:
                 q_models, coverage = train_quantile_models(df, stat)
-                for q, qm in q_models.items():
-                    save_quantile_model(stat, q, qm)
+                if not no_save:
+                    for q, qm in q_models.items():
+                        save_quantile_model(stat, q, qm)
                 results["quantile_coverage"] = coverage
 
         # Team total model
         team_df = await build_team_matrix(session)
         if not team_df.empty:
             team_model, team_results = train_team_total_model(team_df)
-            save_model(team_model)
+            if not no_save:
+                save_model(team_model)
             summary.append(team_results)
 
     # Print summary table
@@ -425,9 +452,17 @@ def main():
                         help="Minimum games for a player to be included")
     parser.add_argument("--build-matrix", action="store_true",
                         help="Only build matrices, don't train")
+    parser.add_argument("--serve-parity", action="store_true",
+                        help="Compute split/trend features as serving does. "
+                             "Evaluation only: models are not saved.")
+    parser.add_argument("--no-save", action="store_true",
+                        help="Train and report MAE without writing model files")
     args = parser.parse_args()
 
-    asyncio.run(run_training(args.stats, args.skip_quantile, args.min_games))
+    asyncio.run(run_training(
+        args.stats, args.skip_quantile, args.min_games,
+        serve_parity=args.serve_parity, no_save=args.no_save,
+    ))
 
 
 if __name__ == "__main__":
