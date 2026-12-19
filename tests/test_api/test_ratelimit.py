@@ -355,7 +355,29 @@ def test_client_ip_accepts_ipv6(monkeypatch):
 def test_client_ip_accepts_ipv4_with_port(monkeypatch):
     monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 1)
     req = _FakeRequest({"x-forwarded-for": "198.51.100.9:41234"})
-    assert ratelimit._client_ip(req) == "198.51.100.9:41234"
+    assert ratelimit._client_ip(req) == "198.51.100.9"
+
+
+def test_client_ip_alternate_spellings_share_one_bucket(monkeypatch):
+    """One address must map to one bucket however it is written.
+
+    The bucket key is the selected XFF entry, so if a port or a non-canonical
+    IPv6 form survived into it, a caller who controls that entry (a hop count
+    set higher than the real chain) could rotate ports or spellings to get a
+    fresh allowance per request - the same bypass the IP check exists to close.
+    """
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 2)
+    v4 = {
+        ratelimit._client_ip(_FakeRequest({"x-forwarded-for": f"{entry}, 10.0.0.9"}))
+        for entry in ("203.0.113.7", "203.0.113.7:1", "203.0.113.7:65535")
+    }
+    assert v4 == {"203.0.113.7"}
+
+    v6 = {
+        ratelimit._client_ip(_FakeRequest({"x-forwarded-for": f"{entry}, 10.0.0.9"}))
+        for entry in ("2001:db8::1", "2001:0db8:0:0:0:0:0:1", "[2001:DB8::1]:443")
+    }
+    assert v6 == {"2001:db8::1"}
 
 
 def test_trusted_proxy_hops_is_bounded():

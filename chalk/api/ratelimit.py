@@ -89,10 +89,14 @@ def _get_redis() -> aioredis.Redis:
     return _redis
 
 
-def _is_ip_address(value: str) -> bool:
-    """True if ``value`` parses as an IPv4/IPv6 address.
+def _canonical_ip(value: str) -> str | None:
+    """Return ``value`` as a canonical IPv4/IPv6 address, or None if it is not one.
 
     Handles the bracketed-with-port form some proxies emit (``[::1]:443``).
+    The port is dropped and IPv6 is compressed because the result is used as
+    the bucket key: keeping either would let one address appear under many
+    spellings (``1.2.3.4:1``, ``1.2.3.4:2``, ``0:0::1`` vs ``::1``), each with
+    its own allowance.
     """
     candidate = value
     if candidate.startswith("["):
@@ -101,10 +105,9 @@ def _is_ip_address(value: str) -> bool:
         # host:port for IPv4; a bare IPv6 address has more than one colon.
         candidate = candidate.rsplit(":", 1)[0]
     try:
-        ipaddress.ip_address(candidate)
+        return str(ipaddress.ip_address(candidate))
     except ValueError:
-        return False
-    return True
+        return None
 
 
 _peer_fallback_warned = False
@@ -181,11 +184,12 @@ def _client_ip(request: Request) -> str:
     # strictly worse than having no limiter. Requiring a parseable IP does not
     # make a misconfiguration correct, but it removes the arbitrary-string
     # bypass and leaves the failure symmetric.
-    if not _is_ip_address(candidate):
+    client = _canonical_ip(candidate)
+    if client is None:
         _warn_peer_fallback("xff_entry_not_an_ip", hops, len(entries))
         return peer
 
-    return candidate
+    return client
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
