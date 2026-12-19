@@ -267,7 +267,7 @@ function Dashboard() {
               <div className="mb-3 flex items-center gap-3">
                 <h2 className="label text-subtle">Slate</h2>
                 <span className="h-px flex-1 bg-hairline" />
-                {!gamesLoading && (
+                {!gamesLoading && !slateFailed && (
                   <span className="num text-[0.6875rem] text-subtle">
                     {todayGames.length}
                   </span>
