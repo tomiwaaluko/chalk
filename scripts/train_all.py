@@ -14,7 +14,11 @@ from sqlalchemy import func, select
 
 from chalk.db.models import Game, Player, PlayerGameLog, TeamGameLog
 from chalk.db.session import async_session_factory
-from chalk.features.bulk import rolling_split_avg, rolling_trend_slope
+from chalk.features.bulk import (
+    rolling_split_avg,
+    rolling_trend_slope,
+    usage_rate_from_averages,
+)
 from chalk.models.player import train_player_stat_model
 from chalk.models.quantile import QUANTILE_STATS, train_quantile_models
 from chalk.models.registry import save_model, save_quantile_model
@@ -173,6 +177,20 @@ async def build_master_player_matrix(
     df["min_share_raw"] = df["min_played"] / team_min
     shifted_ms = df.groupby("player_id")["min_share_raw"].shift(1)
     df["min_share_10g"] = shifted_ms.groupby(df["player_id"]).rolling(10, min_periods=1).mean().reset_index(level=0, drop=True)
+
+    if serve_parity:
+        # Serving (chalk/features/usage.py) defines these per 36 minutes and
+        # per 48 minutes, not as a share of team totals.
+        df["usage_rate_10g"] = usage_rate_from_averages(
+            df["fga_avg_10g"], df["fta_avg_10g"],
+            df["to_committed_avg_10g"], df["min_played_avg_10g"],
+        )
+        df["min_share_10g"] = df["min_played_avg_10g"] / 48.0
+        df["opportunity_score"] = df["min_played_avg_10g"] * df["usage_rate_10g"]
+        # Serving caps rest at 7 days and uses 7 when there is no earlier game.
+        df["days_rest"] = (df["game_date"] - df["prev_game_date"]).dt.days.fillna(7).clip(0, 7)
+        df["is_back_to_back"] = (df["days_rest"] <= 1).astype(float)
+        df["is_well_rested"] = (df["days_rest"] >= 3).astype(float)
 
     # Starter rate
     df["was_starter"] = (df["min_played"] >= 20).astype(float)

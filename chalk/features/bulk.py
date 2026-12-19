@@ -56,6 +56,22 @@ def rolling_split_avg(
     return carried.fillna(0.0).reindex(df.index)
 
 
+def usage_rate_from_averages(
+    fga_avg: pd.Series,
+    fta_avg: pd.Series,
+    tov_avg: pd.Series,
+    min_avg: pd.Series,
+) -> pd.Series:
+    """Usage proxy (FGA + 0.44*FTA + TOV) / MIN * 36, as in `get_usage_features`.
+
+    Inputs are rolling means over the same prior games, so the ratio of means
+    equals the ratio of totals that serving computes. 0.0 when minutes are 0;
+    NaN stays NaN (no prior games) so the caller can drop those rows.
+    """
+    rate = (fga_avg + 0.44 * fta_avg + tov_avg) / min_avg.where(min_avg > 0) * 36
+    return rate.mask(min_avg == 0, 0.0)
+
+
 def _slope_ignoring_nan(values: np.ndarray) -> float:
     return compute_trend_slope([float(v) for v in values if not np.isnan(v)])
 

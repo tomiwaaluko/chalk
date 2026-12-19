@@ -12,8 +12,8 @@ features.
 
 1. Audits the training path (`scripts/train_all.py`) against the serving path
    (`chalk/features/*`). Findings are in `design.md`.
-2. Fixes the two skews that can be fixed without a database, behind the
-   `--serve-parity` flag: home/away split averages and trend slopes.
+2. Fixes five skews behind the `--serve-parity` flag: home/away split
+   averages, trend slopes, usage rate, minutes share and rest days.
 3. Adds `--no-save` so a training run can report MAE without touching the
    committed files in `models/`.
 

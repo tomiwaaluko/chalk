@@ -14,12 +14,18 @@ reading the code; none of these were measured.
 | 1 | `{pts,reb,ast}_avg_10g_{home,away}` | home games inside the last 10 games overall | last 10 home games | fixed behind `--serve-parity` |
 | 2 | `{pts,reb,ast}_trend_10g` | `avg_5g - avg_10g` | regression slope over last 10 games | fixed behind `--serve-parity` |
 | 3 | `game_number_in_season` | player's own game count, starting at 1 | team games played before the date, starting at 0 | open |
-| 4 | `days_rest` | no previous game = 3, capped at 10 | no previous game = 7, capped at 7 | open |
-| 5 | `usage_rate_10g`, `opportunity_score` | team FGA summed over qualified players only (after the `min_games` filter) | see `chalk/features/usage.py` (not compared in this session) | open |
+| 4 | `days_rest` | no previous game = 3, capped at 10 | no previous game = 7, capped at 7 | fixed behind `--serve-parity` |
+| 5 | `usage_rate_10g` (and `opportunity_score` built from it) | mean share of team FGA, team summed over qualified players only; range about 0 to 0.4 | `(FGA + 0.44*FTA + TOV) / MIN * 36`; range about 5 to 30 | fixed behind `--serve-parity` |
+| 7 | `min_share_10g` | mean share of qualified teammates' minutes | average minutes / 48 | fixed behind `--serve-parity` |
+| 8 | `starter_rate_10g` | share of games with 20+ minutes | share of games with the `starter` flag | open |
+| 9 | `ast_to_ratio_10g` with zero turnovers | average assists | total assists | open |
 | 6 | Rows with no home (or away) game in the last 10 | NaN, row dropped by `dropna` | 0.0 | fixed by #1 |
 
-Item 2 matters most in scale terms: the two definitions have different units,
-so the model learns split points that do not apply to live inputs.
+Items 2, 5 and 7 matter most: the two definitions have different units, so
+the model learns split points that do not apply to live inputs. Whether the
+committed production models were trained on this bulk matrix or on the
+per-row `build_training_matrix` path was not checked; if they came from the
+per-row path, they are not affected.
 
 ### Leakage
 
@@ -54,7 +60,9 @@ to the input index.
 
 ### `scripts/train_all.py`
 
-- `--serve-parity`: overwrite features 1 and 2 with the helpers above, cache
+- `usage_rate_from_averages(...)` in `bulk.py`: the serving usage formula
+  applied to the existing 10-game rolling means.
+- `--serve-parity`: overwrite features 1, 2, 4, 5 and 7 with serving definitions, cache
   to `fast_master_matrix_parity.parquet`, and do not save models.
 - `--no-save`: train and print MAE without writing to `models/`.
 - Default behavior is unchanged.
@@ -90,7 +98,7 @@ retrain.
 
 ## Next experiments
 
-1. Fix items 3, 4 and 5 the same way and compare `usage.py` line by line.
+1. Fix items 3, 8 and 9 the same way.
 2. Generate the training matrix and the serving features for the same 200
    player-games and diff every column. This finds skew without reading code.
 3. Recency weights via `sample_weight`.

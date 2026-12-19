@@ -3,7 +3,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from chalk.features.bulk import rolling_split_avg, rolling_trend_slope
+from chalk.features.bulk import (
+    rolling_split_avg,
+    rolling_trend_slope,
+    usage_rate_from_averages,
+)
 from chalk.features.rolling import compute_trend_slope
 
 
@@ -94,6 +98,26 @@ def test_no_leakage_from_current_or_future_games():
     base = rolling_trend_slope(df, "pts")
     after = rolling_trend_slope(changed, "pts")
     pd.testing.assert_series_equal(base[at_or_before], after[at_or_before])
+
+
+def test_usage_rate_matches_serving_formula():
+    # Serving: (total_fga + 0.44*total_fta + total_tov) / total_min * 36
+    fga, fta, tov, mins = [10, 20, 15], [4, 6, 2], [2, 3, 1], [30, 36, 24]
+    expected = (sum(fga) + 0.44 * sum(fta) + sum(tov)) / sum(mins) * 36
+    got = usage_rate_from_averages(
+        pd.Series([np.mean(fga)]), pd.Series([np.mean(fta)]),
+        pd.Series([np.mean(tov)]), pd.Series([np.mean(mins)]),
+    )
+    assert got.iloc[0] == pytest.approx(expected)
+
+
+def test_usage_rate_zero_minutes_and_no_history():
+    got = usage_rate_from_averages(
+        pd.Series([5.0, np.nan]), pd.Series([1.0, np.nan]),
+        pd.Series([1.0, np.nan]), pd.Series([0.0, np.nan]),
+    )
+    assert got.iloc[0] == 0.0
+    assert np.isnan(got.iloc[1])
 
 
 def test_output_aligned_to_input_index():
