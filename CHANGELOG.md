@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-19 — Vercel config for the dashboard (not deployed)
+
+### Done
+- Added `dashboard/vercel.json`: Vite preset, `npm ci`, `dist` output, and an SPA rewrite to `/index.html` that excludes `/assets/*` so a missing hashed chunk returns 404 instead of HTML.
+- Added `dashboard/scripts/check-api-url.mjs`, run only by the Vercel build command. The build fails unless `VITE_API_URL` is a bare `https` origin.
+- Replaced the Vite template `dashboard/README.md` with project docs: env vars, Vercel deploy steps (team `tomiwaalukos-projects`, root `dashboard`, production branch `railway`), the `ALLOWED_ORIGINS` change on the Railway API, and what removing the `thepaint` service involves.
+- Nothing was deployed. No Vercel project was created or linked, and nothing on Railway changed.
+
+### Metrics
+- `npm ci`, `npm run lint` and the Vercel build command pass on `railway` and on PR #37's tree.
+- `vercel.json` validates against Vercel's published schema and compiles with `@vercel/routing-utils`.
+- Routing checked against both builds: `/dashboard` and unknown paths serve the app, real assets are served as files, missing `/assets/*` returns 404.
+- With the API unreachable both builds render without page errors. PR #37 shows an explicit error state; the current board shows "No games scheduled".
+
+### Pending
+- Vercel project not created; `ALLOWED_ORIGINS` on `web` not changed; `thepaint` not removed.
+- Preview deployments will be blocked by CORS because the API matches exact origins only.
+
+### Next
+- When the API is back on, follow "Deploying to Vercel" in `dashboard/README.md`.
+
 ## 2026-07-06 (later) — CHA-8: API error-response hardening
 
 ### Done
