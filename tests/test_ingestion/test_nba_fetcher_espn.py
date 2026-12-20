@@ -312,6 +312,8 @@ class TestIngestPlayerSeasonTeam:
         result.scalars.return_value.first.return_value = None
         result.scalar_one_or_none.return_value = None
         session.execute = AsyncMock(return_value=result)
+        # AsyncSession.begin_nested() is synchronous and returns an async context manager.
+        session.begin_nested = MagicMock()
         return session
 
     @pytest.mark.asyncio
