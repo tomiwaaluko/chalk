@@ -1,3 +1,5 @@
+import asyncio
+import random
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -16,6 +18,9 @@ log = structlog.get_logger()
 
 ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 NBA_SPORT_KEY = "basketball_nba"
+MAX_RETRIES = 5
+BASE_DELAY = 1.0
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 BETTING_LINE_CONFLICT_COLUMNS = ["game_id", "player_id", "market", "sportsbook"]
 NBA_TZ = ZoneInfo("America/New_York")
 PLAYER_PROP_MARKETS = [
@@ -63,7 +68,7 @@ def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _event_game_date(event: dict) -> date | None:
+def _event_commence_time(event: dict) -> datetime | None:
     commence_time = event.get("commence_time")
     if not commence_time:
         return None
@@ -71,7 +76,28 @@ def _event_game_date(event: dict) -> date | None:
         dt = datetime.fromisoformat(commence_time.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return dt.astimezone(NBA_TZ).date()
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _event_game_date(event: dict) -> date | None:
+    dt = _event_commence_time(event)
+    return dt.astimezone(NBA_TZ).date() if dt else None
+
+
+def _event_has_started(event: dict, now: datetime) -> bool:
+    """True once an event has tipped off, judged against a naive-UTC ``now``.
+
+    Lines quoted after tip-off are live lines that already reflect the game.
+    Storing them would overwrite the pre-game line and leak in-game
+    information into the Vegas features, so started events are never ingested.
+    """
+    dt = _event_commence_time(event)
+    if dt is None:
+        return False
+    if dt.astimezone(timezone.utc).replace(tzinfo=None) > now:
+        return False
+    log.info("odds_event_started_skipped", event_id=event.get("id"))
+    return True
 
 
 async def _team_lookup(session: AsyncSession) -> dict[str, int]:
@@ -151,18 +177,38 @@ def _merge_outcome(rows_by_key: dict[tuple, dict], row: dict, side: str, odds: i
 
 
 async def _fetch_odds(endpoint: str, params: dict) -> dict:
-    """Fetch from the Odds API with error handling."""
-    try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(
-                f"{ODDS_API_BASE}/{endpoint}",
-                params={"apiKey": settings.ODDS_API_KEY, **params},
-                timeout=15.0,
+    """Fetch from the Odds API, retrying transient failures with backoff.
+
+    Timeouts, transport errors, 429 and 5xx are retried up to MAX_RETRIES
+    times with exponential backoff and jitter. Other 4xx responses (bad key,
+    bad request) fail immediately. Errors are described by status code or
+    exception type only: the request URL carries the API key.
+    """
+    for attempt in range(MAX_RETRIES):
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(
+                    f"{ODDS_API_BASE}/{endpoint}",
+                    params={"apiKey": settings.ODDS_API_KEY, **params},
+                    timeout=15.0,
+                )
+                resp.raise_for_status()
+                return resp.json()
+        except httpx.HTTPError as exc:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            reason = f"HTTP {status}" if status is not None else type(exc).__name__
+            retryable = status is None or status in RETRYABLE_STATUS_CODES
+            if not retryable or attempt == MAX_RETRIES - 1:
+                log.error("odds_fetch_failed", endpoint=endpoint, attempt=attempt, reason=reason)
+                raise IngestError(f"Odds API request failed: {endpoint} ({reason})") from exc
+            delay = BASE_DELAY * (2**attempt) + random.uniform(0, 1)  # noqa: S311 - retry jitter, not security-sensitive
+            log.warning(
+                "odds_fetch_retry", endpoint=endpoint, attempt=attempt, reason=reason, delay=delay,
             )
-            resp.raise_for_status()
-            return resp.json()
-    except httpx.HTTPError as exc:
-        raise IngestError(f"Odds API request failed: {exc}") from exc
+            await asyncio.sleep(delay)
+
+    # Unreachable, but satisfies type checkers
+    raise IngestError(f"Odds API request failed: {endpoint}")  # pragma: no cover
 
 
 async def upsert_betting_lines(session: AsyncSession, rows: list[dict]) -> int:
@@ -201,6 +247,8 @@ async def fetch_player_props(session: AsyncSession, game_date: date) -> int:
     rows_by_key: dict[tuple, dict] = {}
     now = _utcnow_naive()
     for event in events if isinstance(events, list) else []:
+        if _event_has_started(event, now):
+            continue
         game_id = await _resolve_event_game_id(session, event, team_lookup)
         if game_id is None:
             continue
@@ -232,6 +280,15 @@ async def fetch_player_props(session: AsyncSession, game_date: date) -> int:
                     if player_id is None:
                         log.warning("odds_player_unresolved", player_name=player_name, market=market_key)
                         continue
+                    point = outcome.get("point")
+                    if point is None:
+                        log.warning(
+                            "odds_player_prop_missing_point",
+                            player_name=player_name,
+                            market=market_key,
+                            sportsbook=sportsbook,
+                        )
+                        continue
                     price = outcome.get("price")
                     odds = int(price) if price is not None else None
                     row = {
@@ -239,7 +296,7 @@ async def fetch_player_props(session: AsyncSession, game_date: date) -> int:
                         "player_id": player_id,
                         "sportsbook": sportsbook,
                         "market": MARKET_TO_STAT.get(market_key, market_key),
-                        "line": outcome.get("point", 0.0),
+                        "line": float(point),
                         "over_odds": None,
                         "under_odds": None,
                         "timestamp": now,
@@ -268,6 +325,8 @@ async def fetch_game_totals(session: AsyncSession, game_date: date) -> int:
     now = _utcnow_naive()
     team_lookup = await _team_lookup(session)
     for event in data if isinstance(data, list) else []:
+        if _event_has_started(event, now):
+            continue
         game_id = await _resolve_event_game_id(session, event, team_lookup)
         if game_id is None:
             continue

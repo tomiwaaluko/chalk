@@ -25,6 +25,11 @@ def _missing_player_logs_should_fail(strict_validation: bool) -> bool:
     return strict_validation
 
 
+def _odds_ingest_enabled(odds_api_key: str | None) -> bool:
+    """Return whether the odds step can run; it needs an Odds API key."""
+    return bool((odds_api_key or "").strip())
+
+
 async def main_async() -> bool:
     from sqlalchemy import func, select
 
@@ -203,6 +208,9 @@ async def main_async() -> bool:
 
     # 5. Fetch odds lines for today's games
     async def fetch_odds_lines(session):
+        if not _odds_ingest_enabled(settings.ODDS_API_KEY):
+            log.info("odds_skipped_missing_api_key", date=str(today))
+            return 0
         result = await session.execute(select(Game).where(Game.date == today))
         games = result.scalars().all()
         if not games:
