@@ -397,7 +397,7 @@ watchfiles==1.2.0
     # via uvicorn
 wcwidth==0.8.2
     # via prettytable
-websockets==16.0
+websockets==17.4
     # via
     #   google-genai
     #   uvicorn
