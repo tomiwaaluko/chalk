@@ -4,8 +4,8 @@
 
 ### Done
 - Merged `origin/main` into `railway`. `main` was 2 commits ahead (`a2c824a` cron disable, `28f92e1` repo cleanup); both were already on `railway` as patch-equivalent commits (`981d527`, `12dc734`), so the merge changes no files. One conflict, `requirements.txt`: `main` deleted the old two-line stub, `railway` later re-created it as the uv lockfile the Dockerfile and CI install from (CHA-7). Kept `railway`'s file.
-- Odds API (`chalk/ingestion/odds_fetcher.py`): `_fetch_odds` retries timeouts, transport errors, 429 and 5xx up to 5 times with exponential backoff and jitter; other 4xx fail at once. Error messages and logs name the endpoint and status only. They used to embed the request URL, which carries `apiKey`.
-- Odds API: events that have already tipped off are skipped, so a live line can never overwrite the pre-game line that the Vegas features read (leakage). Player-prop outcomes with no `point` are skipped instead of being stored as a 0.0 line.
+- Odds API (`chalk/ingestion/odds_fetcher.py`): `_fetch_odds` retries timeouts, transport errors, 429 and any 5xx up to 5 times with exponential backoff and jitter; other 4xx fail at once. Error messages and logs name the endpoint and status only. They used to embed the request URL, which carries `apiKey`.
+- Odds API: events that have already tipped off are skipped, and tip-off is checked again after each per-event odds response, so a live line can never overwrite the pre-game line that the Vegas features read (leakage). Player-prop outcomes with no `point` are skipped instead of being stored as a 0.0 line.
 - `scripts/railway_ingest.py`: the odds step is skipped with `odds_skipped_missing_api_key` when `ODDS_API_KEY` is unset, instead of failing the cron.
 - `upsert_games` (`chalk/ingestion/seed.py`): the insert runs in a savepoint and, on a `uq_game_matchup` violation from a concurrent ingest, re-filters and retries once. The caller's transaction stays usable.
 - `upsert_games`: found while testing the above. Rows without a `status` (season-log ingests) inserted the column default, so `COALESCE(EXCLUDED.status, games.status)` reset finished games to `scheduled`. Status is now only updated by rows that carry one.
@@ -17,7 +17,7 @@
 - `.claude/commands/*.md`: all 13 `argument-hint` frontmatter lines are valid YAML now. Template and doc nits from the review.
 
 ### Metrics
-- Tests: 489 passed, 11 skipped (was 460 + 11); ruff clean.
+- Tests: 491 passed, 11 skipped (was 460 + 11); ruff clean.
 - Throwaway Postgres 16 container: full `alembic upgrade head`, `e5f6` on seeded duplicate games (newest line kept in all 5 cases), downgrade to `c3d4` with per-player rows present, upgrade back to head. `upsert_games` race reproduced with two real sessions: one retry, batch landed, caller's pending row survived.
 
 ### Pending

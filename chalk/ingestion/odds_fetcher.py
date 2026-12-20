@@ -20,7 +20,6 @@ ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 NBA_SPORT_KEY = "basketball_nba"
 MAX_RETRIES = 5
 BASE_DELAY = 1.0
-RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 BETTING_LINE_CONFLICT_COLUMNS = ["game_id", "player_id", "market", "sportsbook"]
 NBA_TZ = ZoneInfo("America/New_York")
 PLAYER_PROP_MARKETS = [
@@ -179,7 +178,7 @@ def _merge_outcome(rows_by_key: dict[tuple, dict], row: dict, side: str, odds: i
 async def _fetch_odds(endpoint: str, params: dict) -> dict:
     """Fetch from the Odds API, retrying transient failures with backoff.
 
-    Timeouts, transport errors, 429 and 5xx are retried up to MAX_RETRIES
+    Timeouts, transport errors, 429 and any 5xx are retried up to MAX_RETRIES
     times with exponential backoff and jitter. Other 4xx responses (bad key,
     bad request) fail immediately. Errors are described by status code or
     exception type only: the request URL carries the API key.
@@ -197,7 +196,7 @@ async def _fetch_odds(endpoint: str, params: dict) -> dict:
         except httpx.HTTPError as exc:
             status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
             reason = f"HTTP {status}" if status is not None else type(exc).__name__
-            retryable = status is None or status in RETRYABLE_STATUS_CODES
+            retryable = status is None or status == 429 or status >= 500
             if not retryable or attempt == MAX_RETRIES - 1:
                 log.error("odds_fetch_failed", endpoint=endpoint, attempt=attempt, reason=reason)
                 raise IngestError(f"Odds API request failed: {endpoint} ({reason})") from exc
@@ -245,9 +244,8 @@ async def fetch_player_props(session: AsyncSession, game_date: date) -> int:
 
     team_lookup = await _team_lookup(session)
     rows_by_key: dict[tuple, dict] = {}
-    now = _utcnow_naive()
     for event in events if isinstance(events, list) else []:
-        if _event_has_started(event, now):
+        if _event_has_started(event, _utcnow_naive()):
             continue
         game_id = await _resolve_event_game_id(session, event, team_lookup)
         if game_id is None:
@@ -262,6 +260,11 @@ async def fetch_player_props(session: AsyncSession, game_date: date) -> int:
                 "dateFormat": "iso",
             },
         )
+        # The request (and its retries) takes time: the event may have tipped
+        # off since the check above, which would make this a live line.
+        now = _utcnow_naive()
+        if _event_has_started(event, now):
+            continue
 
         for bookmaker in odds_data.get("bookmakers", []):
             sportsbook = bookmaker.get("key", "")

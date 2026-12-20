@@ -390,6 +390,37 @@ class TestStartedEventsAreSkipped:
         assert mock_upsert.call_args.args[1] == []
 
     @pytest.mark.asyncio
+    async def test_player_props_discard_response_when_tipoff_passes_during_request(
+        self, odds_db, monkeypatch
+    ):
+        # Pre-game when the event is checked, past tip-off once its odds come back.
+        clock = iter([PRE_GAME_NOW, POST_TIPOFF_NOW])
+        monkeypatch.setattr(odds_fetcher, "_utcnow_naive", lambda: next(clock))
+        events, event_odds = _props_payload(
+            [
+                {"name": "Over", "description": "LeBron James", "price": -110, "point": 31.5},
+                {"name": "Under", "description": "LeBron James", "price": -110, "point": 31.5},
+            ]
+        )
+
+        with (
+            patch(
+                "chalk.ingestion.odds_fetcher._fetch_odds",
+                new_callable=AsyncMock,
+                side_effect=[events, event_odds],
+            ) as mock_fetch,
+            patch(
+                "chalk.ingestion.odds_fetcher.upsert_betting_lines",
+                new_callable=AsyncMock,
+                return_value=0,
+            ) as mock_upsert,
+        ):
+            assert await fetch_player_props(odds_db, date(2024, 1, 15)) == 0
+
+        assert mock_fetch.await_count == 2
+        assert mock_upsert.call_args.args[1] == []
+
+    @pytest.mark.asyncio
     async def test_game_totals_skip_event_after_tipoff(self, odds_db, monkeypatch):
         monkeypatch.setattr(odds_fetcher, "_utcnow_naive", lambda: POST_TIPOFF_NOW)
         odds = [
@@ -471,6 +502,14 @@ class TestFetchOddsRetry:
         assert await _fetch_odds("sports/basketball_nba/events", {}) == [{"id": "odds-event-1"}]
         assert len(calls) == 4
         assert odds_fetcher.asyncio.sleep.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_retries_any_5xx_status(self, odds_api):
+        script, calls = odds_api
+        script.extend([httpx.Response(520), httpx.Response(599), httpx.Response(200, json=[])])
+
+        assert await _fetch_odds("sports/basketball_nba/events", {}) == []
+        assert len(calls) == 3
 
     @pytest.mark.asyncio
     async def test_gives_up_after_max_retries(self, odds_api):
