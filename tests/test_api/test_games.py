@@ -12,6 +12,17 @@ from chalk.api.routes.games import ET_TZ
 INGEST_PATCH = "chalk.api.routes.games.ingest_today_scoreboard"
 
 
+def _today_et() -> date:
+    """The date the route considers "today".
+
+    The route works in US Eastern (the NBA's scheduling zone), not in the
+    process's local zone. Asserting against date.today() passes on a developer
+    machine in ET and fails on a UTC CI runner for the four to five hours
+    between 8 PM ET and midnight ET, when UTC has already rolled over.
+    """
+    return datetime.now(ET_TZ).date()
+
+
 def _make_redis():
     """Return a mock Redis that has no cached data."""
     r = AsyncMock()
@@ -70,7 +81,7 @@ async def test_today_games_returns_empty_list_when_no_games(mock_ingest):
 async def test_today_games_returns_game_list():
     mock_game = MagicMock()
     mock_game.game_id = "0022500100"
-    mock_game.date = date.today()
+    mock_game.date = _today_et()
     mock_game.home_team_id = 1
     mock_game.away_team_id = 2
     mock_game.status = "scheduled"
@@ -167,7 +178,7 @@ async def test_today_games_no_stale_fallback(mock_ingest):
         data = resp.json()
         # The route's "today" is the US Eastern date; date.today() is the runner's (UTC in
         # CI), which is a day ahead between midnight and 5 AM UTC.
-        assert data["date"] == str(datetime.now(ET_TZ).date())
+        assert data["date"] == str(_today_et())
         assert data["games"] == []
     finally:
         app.dependency_overrides.clear()
@@ -178,7 +189,7 @@ async def test_today_games_auto_ingest_fallback():
     """When no games in DB, auto-ingest from NBA API fetches them."""
     mock_game = MagicMock()
     mock_game.game_id = "0022500921"
-    mock_game.date = date.today()
+    mock_game.date = _today_et()
     mock_game.home_team_id = 1
     mock_game.away_team_id = 2
     mock_game.status = "scheduled"

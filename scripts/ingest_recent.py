@@ -93,8 +93,13 @@ async def main(season: str) -> int:
             if count > 0:
                 ingested += 1
         except Exception as e:
+            # Continue past individual player failures - one bad response
+            # should not abort a 500-player backfill - but say so. Silently
+            # swallowing this made a run that ingested nothing look
+            # identical to a successful one.
             failed += 1
             log.error("player_ingest_failed", player_id=player["id"], season=season, error=str(e))
+            print(f"  ! {player['full_name']} ({player['id']}): {e}")
         if i % 50 == 0 or i == len(all_active):
             print(f"  {i}/{len(all_active)} players processed ({ingested} with data, {failed} failed)")
         await asyncio.sleep(INTER_REQUEST_DELAY)
@@ -102,6 +107,10 @@ async def main(season: str) -> int:
     # 3. Show recent games now in DB
     cutoff = date.today() - timedelta(days=7)
     async with async_session_factory() as session:
+        # Bound parameters, not an f-string. Both values are internal today
+        # (a derived season label and date.today()), so this was not exploitable -
+        # but it was the only raw-SQL f-string in the repo, and that shape is
+        # exactly what gets copied into a place where the inputs are not.
         r = await session.execute(
             text("""
                 SELECT g.game_id, g.date, ht.abbreviation, at.abbreviation,
