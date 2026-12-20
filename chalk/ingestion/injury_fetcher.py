@@ -6,7 +6,7 @@ import inspect
 import json
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -32,6 +32,11 @@ log = structlog.get_logger()
 
 ESPN_INJURY_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
 INJURY_SOURCE = "ESPN/Gemini"
+RECOVERY_SOURCE = "ESPN/reconciled"
+RECOVERY_NOTE = "No longer listed on the ESPN injury report"
+# The window in which readers (roster features, predictions, get_player_status) carry a
+# player's last report forward.
+INJURY_LOOKBACK_DAYS = 7
 MISSING_GEMINI_KEY_MESSAGE = (
     "GEMINI_API_KEY not configured. Skipping injury ingestion.\n"
     "Set this in Railway environment variables and your local .env file.\n"
@@ -47,13 +52,119 @@ markdown, no backticks, no explanation. Use exactly this schema:
   "notes": "string or null"
 }
 If return_date is uncertain, use null. Never guess dates."""
+GEMINI_MODEL = settings.GEMINI_MODEL
 
 _VALID_STATUSES = {"Active", "Questionable", "Doubtful", "Out"}
 _SUFFIX_TOKENS = {"jr", "sr", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
-_HARDCODED_PLAYER_ID_FALLBACKS = {
-    # Newly drafted players that can lag in nba_api's static player list.
-    "lj cryer": 1641940,
-    "adama bal": 1642380,
+# NBA person IDs missing from the pinned nba_api (1.11.4) static player list: the 2026 draft
+# class plus two-way / camp signings. Source: nba_api 1.12.0 static data. Add a line here when
+# a name hits `player_not_found` (injuries) or `espn_player_unmapped` (ESPN box scores) —
+# that avoids bumping the production nba_api pin just to pick up new players.
+_HARDCODED_PLAYERS: dict[int, str] = {
+    1631174: "Tyler Burton",
+    1631215: "Khalifa Diop",
+    1631351: "Lucas Williamson",
+    1631457: "Alex Morales",
+    1641751: "Arthur Kaluma",
+    1641759: "Dillon Mitchell",
+    1641761: "Grant Nelson",
+    1641807: "Norchad Omier",
+    1641844: "Tarik Biberović",
+    1641869: "Malachi Smith",
+    1642284: "Alex Karaban",
+    1642350: "Trevon Brazile",
+    1642362: "Payton Sandfort",
+    1642369: "Michael Ajayi",
+    1642380: "Adama Bal",
+    1642391: "Ugonna Onyenso",
+    1642394: "Baba Miller",
+    1642396: "Blake Hinson",
+    1642400: "Tristan Enaruna",
+    1642468: "Darius Brown II",
+    1642490: "Josh Oduro",
+    1642504: "Cormac Ryan",
+    1642865: "Yaxel Lendeborg",
+    1642881: "Bogoljub Marković",
+    1642882: "Julian Reese",
+    1642889: "Labaron Philon Jr.",
+    1642892: "Bennett Stirtz",
+    1642912: "Isaiah Evans",
+    1642923: "Otega Oweh",
+    1642927: "Nate Bittle",
+    1642933: "Keshon Gilbert",
+    1642942: "Jahmai Mashack",
+    1642951: "Sean Pedulla",
+    1642955: "Kadary Richmond",
+    1642967: "John Poulakidas",
+    1643016: "Bez Mbeng",
+    1643018: "LJ Cryer",
+    1643022: "Jaden Akins",
+    1643052: "Chaney Johnson",
+    1643060: "Hayden Gray",
+    1643133: "Lawson Lovering",
+    1643158: "Andersson Garcia",
+    1643253: "Toby Okani",
+    1643257: "Jayson Kent",
+    1643407: "AJ Dybantsa",
+    1643408: "Darryn Peterson",
+    1643409: "Cameron Boozer",
+    1643410: "Caleb Wilson",
+    1643411: "Darius Acuff Jr.",
+    1643412: "Kingston Flemings",
+    1643413: "Keaton Wagler",
+    1643414: "Mikel Brown Jr.",
+    1643415: "Brayden Burries",
+    1643416: "Chris Cenac Jr.",
+    1643417: "Nate Ament",
+    1643418: "Cameron Carr",
+    1643419: "Hannes Steinbach",
+    1643509: "Meleek Thomas",
+    1643510: "Karim López",
+    1643512: "Allen Graves",
+    1643515: "Christian Anderson",
+    1643516: "Morez Johnson Jr.",
+    1643517: "Dailyn Swain",
+    1643519: "Jayden Quaintance",
+    1643520: "Koa Peat",
+    1643530: "Aday Mara",
+    1643536: "Ebuka Okorie",
+    1643538: "Joshua Jefferson",
+    1643539: "Henri Veesaar",
+    1643542: "Tarris Reed Jr.",
+    1643544: "Zuby Ejiofor",
+    1643547: "Sergio de Larrea",
+    1643548: "Tyler Bilodeau",
+    1643551: "Ja'Kobi Gillespie",
+    1643552: "Braden Smith",
+    1643553: "Ryan Conwell",
+    1643555: "Jaron Pierre Jr.",
+    1643558: "Jaden Bradley",
+    1643567: "Emanuel Sharp",
+    1643568: "Nick Martinelli",
+    1643570: "Bruce Thornton",
+    1643573: "Kylan Boswell",
+    1643576: "Maliq Brown",
+    1643588: "Tobi Lawal",
+    1643589: "Tyler Nickel",
+    1643590: "Felix Okpara",
+    1643591: "Tobe Awaka",
+    1643593: "Izaiyah Nelson",
+    1643595: "Quadir Copeland",
+    1643621: "Tre Donaldson",
+    1643624: "Bryce Hopkins",
+    1643633: "Graham Ike",
+    1643637: "Jaylin Sellers",
+    1643640: "Ernest Udeh, Jr.",
+    1643717: "Josh Dix",
+    1643721: "Carson Cooper",
+    1643738: "Malik Dia",
+    1643758: "AK Okereke",
+    1643813: "Alpha Diallo",
+    # Not in nba_api 1.12.0 either: 2026-27 two-way signings seen in ESPN box scores.
+    # IDs taken from nba.com/player/<id>.
+    1642578: "John Ukomadu",
+    1643113: "Zack Austin",
+    1643265: "Jonas Aidoo",
 }
 
 
@@ -64,6 +175,12 @@ def _normalize_player_name(name: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]", "", name.lower())
     tokens = [token for token in cleaned.split() if token not in _SUFFIX_TOKENS]
     return " ".join(tokens)
+
+
+# Normalized name -> NBA person ID, consulted after the DB and nba_api static lookups miss.
+_HARDCODED_PLAYER_ID_FALLBACKS: dict[str, int] = {
+    _normalize_player_name(name): player_id for player_id, name in _HARDCODED_PLAYERS.items()
+}
 
 
 @lru_cache(maxsize=1)
@@ -268,6 +385,55 @@ async def upsert_injuries(session: AsyncSession, rows: list[dict]) -> int:
     return result.rowcount or 0
 
 
+async def _recovered_player_rows(
+    session: AsyncSession,
+    report_date: date,
+    records: list[dict[str, str]],
+    reported_player_ids: set[int],
+) -> list[dict[str, Any]]:
+    """Build ``Active`` rows for players who have dropped off the ESPN injury feed.
+
+    ESPN lists only injured players, so a recovery arrives as an absence from the feed.
+    Readers carry a player's last report forward for ``INJURY_LOOKBACK_DAYS``; without a
+    row recording the recovery, his last ``Out`` would count as current for that long.
+
+    A player is recovered when his latest report in the window is not ``Active`` and
+    ``records`` (the raw feed) does not name him. Matching on the raw feed names, not on
+    the rows extracted from them, keeps a player injured when he is still listed but his
+    Gemini extraction or name match failed in this run.
+    """
+    listed_names = {_normalize_player_name(record["full_name"]) for record in records}
+    result = await session.execute(
+        select(Injury.player_id, Player.name, Injury.status)
+        .join(Player, Injury.player_id == Player.player_id)
+        .where(Injury.report_date <= report_date)
+        .where(Injury.report_date >= report_date - timedelta(days=INJURY_LOOKBACK_DAYS))
+        .order_by(Injury.player_id, Injury.report_date.desc())
+    )
+    rows: list[dict[str, Any]] = []
+    seen_player_ids: set[int] = set()
+    for player_id, name, status in result.all():
+        if player_id in seen_player_ids:
+            continue
+        seen_player_ids.add(player_id)
+        if (status or "").strip().lower() == "active":
+            continue
+        if player_id in reported_player_ids or _normalize_player_name(name) in listed_names:
+            continue
+        rows.append(
+            {
+                "player_id": player_id,
+                "report_date": report_date,
+                "status": "Active",
+                "injury_type": None,
+                "return_date": None,
+                "notes": RECOVERY_NOTE,
+                "source": RECOVERY_SOURCE,
+            }
+        )
+    return rows
+
+
 def _build_gemini_prompt(record: dict[str, str]) -> str:
     return (
         f"Player: {record['full_name']}\n"
@@ -279,7 +445,7 @@ def _build_gemini_prompt(record: dict[str, str]) -> str:
 
 async def _extract_with_gemini(client: Any, record: dict[str, str]) -> dict[str, Any] | None:
     response = client.models.generate_content(
-        model="gemini-2.0-flash",
+        model=GEMINI_MODEL,
         config=types.GenerateContentConfig(
             system_instruction=GEMINI_SYSTEM_INSTRUCTION,
         ),
@@ -296,7 +462,7 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
     """Fetch ESPN injuries, extract structured fields with Gemini, and upsert them."""
     if settings.gemini_api_key is None:
         log.info(MISSING_GEMINI_KEY_MESSAGE)
-        return {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0}
+        return {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
     if genai is None or types is None:
         raise IngestError("google-genai is not installed")
 
@@ -307,7 +473,7 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
     data = await _fetch_espn_injuries()
     records = _extract_espn_player_records(data)
     rows: list[dict[str, Any]] = []
-    summary = {"processed": len(records), "inserted": 0, "skipped": 0, "errors": 0}
+    summary = {"processed": len(records), "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
     report_date = date.today()
 
     for record in records:
@@ -344,6 +510,15 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
             )
 
     summary["inserted"] = await upsert_injuries(db, rows)
+    # An empty feed is more likely a bad response than a league with no injuries, so it
+    # clears nobody; the lookback window expires stale reports on its own.
+    if records:
+        recovered_rows = await _recovered_player_rows(
+            db, report_date, records, {row["player_id"] for row in rows}
+        )
+        if recovered_rows:
+            summary["recovered"] = await upsert_injuries(db, recovered_rows)
+            log.info("injury_recovered_players_reconciled", players=summary["recovered"])
     return summary
 
 
@@ -354,10 +529,11 @@ async def ingest_injuries(session: AsyncSession) -> int:
 
 
 async def get_player_status(session: AsyncSession, player_id: int, game_date: date) -> str:
-    """Return most recent injury status for a player on or before game_date."""
+    """Return most recent injury status for a player on or before game_date (7-day window)."""
     result = await session.execute(
         select(Injury.status)
         .where(Injury.player_id == player_id, Injury.report_date <= game_date)
+        .where(Injury.report_date >= game_date - timedelta(days=INJURY_LOOKBACK_DAYS))
         .order_by(Injury.report_date.desc())
         .limit(1)
     )

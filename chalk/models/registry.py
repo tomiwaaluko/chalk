@@ -10,7 +10,11 @@ from chalk.models.base import BaseStatModel
 
 log = structlog.get_logger()
 
-MODEL_DIR = Path("models")
+# Resolved from this file's location rather than the process working directory.
+# A relative Path("models") only worked because the Dockerfile happens to set
+# WORKDIR /app; any invocation from another directory (a script, a test runner,
+# a cron with a different cwd) would silently resolve somewhere else.
+MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
 
 REGISTERED_MODEL_NAMES = {
     "pts": "chalk-player-pts",
@@ -51,7 +55,6 @@ def save_model(model: BaseStatModel) -> Path:
 
 def save_lgbm_model(model) -> Path:
     """Save a trained LightGBM model to disk."""
-    from chalk.models.lgbm import LGBMStatModel
     path = _lgbm_path(model.stat)
     model.save(path)
     log.info("lgbm_model_saved", stat=model.stat, path=str(path))
@@ -60,7 +63,6 @@ def save_lgbm_model(model) -> Path:
 
 def save_ensemble_model(model) -> Path:
     """Save a trained stacked ensemble to disk."""
-    from chalk.models.ensemble import StackedEnsemble
     path = _ensemble_path(model.stat)
     model.save(path)
     log.info("ensemble_model_saved", stat=model.stat, path=str(path))

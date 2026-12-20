@@ -1,5 +1,5 @@
 """Game prediction routes."""
-import asyncio
+import secrets
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chalk.api.cache import get_cached, set_cached
 from chalk.api.dependencies import get_db, get_redis
 from chalk.api.schemas import (
+    GAME_ID_PATTERN,
     GamePredictionResponse,
     GameSummary,
     PlayerPredictionResponse,
@@ -19,7 +20,6 @@ from chalk.api.schemas import (
 )
 from chalk.config import settings
 from chalk.db.models import Game, Player, PlayerGameLog, Team
-from chalk.exceptions import PredictionError
 from chalk.ingestion.nba_fetcher import ingest_today_scoreboard
 from chalk.predictions.player import predict_player
 
@@ -35,7 +35,11 @@ async def get_today_games(
     session: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ) -> TodayGamesResponse:
-    """Return today's games (or tomorrow's if none today or after 11 PM ET)."""
+    """Return today's or tomorrow's games.
+
+    Falls back to tomorrow's slate after 11 PM ET. Returns today's date with an
+    empty ``games`` list when no current slate is available.
+    """
     now_et = datetime.now(ET_TZ)
     today = now_et.date()
     tomorrow = today + timedelta(days=1)
@@ -50,17 +54,24 @@ async def get_today_games(
     )
     today_games = result.scalars().all()
 
-    # If no games for today in DB, try fetching from NBA API
+    # If no games for today in DB, try fetching from NBA API. A short Redis
+    # lock ensures concurrent cache misses trigger at most one outbound fetch
+    # instead of stampeding the NBA API.
     if not today_games:
         try:
-            count = await ingest_today_scoreboard(session, today)
-            if count > 0:
-                result = await session.execute(
-                    select(Game).where(Game.date == today).order_by(Game.game_id)
-                )
-                today_games = result.scalars().all()
-        except Exception as e:
-            log.warning("auto_ingest_today_failed", error=str(e))
+            lock_acquired = await redis.set(f"lock:ingest:today:{today}", "1", nx=True, ex=30)
+        except Exception:
+            lock_acquired = True  # Redis down — fall through to a single direct attempt
+        if lock_acquired:
+            try:
+                count = await ingest_today_scoreboard(session, today)
+                if count > 0:
+                    result = await session.execute(
+                        select(Game).where(Game.date == today).order_by(Game.game_id)
+                    )
+                    today_games = result.scalars().all()
+            except Exception as e:
+                log.warning("auto_ingest_today_failed", error=str(e))
 
     result = await session.execute(
         select(Game).where(Game.date == tomorrow).order_by(Game.game_id)
@@ -74,19 +85,8 @@ async def get_today_games(
     elif today_games:
         games, target_date = today_games, today
     else:
-        # Fallback: show the most recent date that has games in the DB
-        latest_date_result = await session.execute(
-            select(func.max(Game.date))
-        )
-        latest_date = latest_date_result.scalar()
-        if latest_date:
-            result = await session.execute(
-                select(Game).where(Game.date == latest_date).order_by(Game.game_id)
-            )
-            games = result.scalars().all()
-            target_date = latest_date
-        else:
-            games, target_date = [], today
+        log.warning("today_games_unavailable", date=str(today))
+        games, target_date = [], today
 
     summaries: list[GameSummary] = []
     for g in games:
@@ -105,19 +105,34 @@ async def get_today_games(
         )
 
     response = TodayGamesResponse(date=target_date, games=summaries)
-    await set_cached(redis, cache_key, response, ttl=300)
+    # Don't cache empty slates — games may be ingested moments later.
+    if summaries:
+        await set_cached(redis, cache_key, response, ttl=300)
     return response
+
+
+def _invalidation_token_valid(provided: str | None) -> bool:
+    """Constant-time check of the cache-invalidation token.
+
+    Returns False when no token is configured — cache invalidation is
+    disabled entirely in that case.
+    """
+    token = settings.CACHE_INVALIDATION_TOKEN
+    if not token:
+        return False
+    return secrets.compare_digest(provided or "", token)
 
 
 @router.delete("/{game_id}/cache")
 async def clear_game_cache(
-    game_id: str,
+    # Pattern-validated like every other game_id in this file. This one was
+    # missed, and the value is interpolated straight into a Redis key below.
+    game_id: str = Path(..., pattern=GAME_ID_PATTERN, description="NBA or ESPN game ID"),
     x_invalidation_token: str | None = Header(None, alias="X-Invalidation-Token"),
     redis: aioredis.Redis = Depends(get_redis),
 ) -> dict:
     """Clear cached prediction for a game. Requires X-Invalidation-Token header."""
-    token = settings.CACHE_INVALIDATION_TOKEN
-    if not token or x_invalidation_token != token:
+    if not _invalidation_token_valid(x_invalidation_token):
         raise HTTPException(status_code=403, detail="Invalid or missing invalidation token")
     deleted = await redis.delete(f"pred:game:{game_id}")
     return {"game_id": game_id, "cleared": deleted > 0}
@@ -125,14 +140,26 @@ async def clear_game_cache(
 
 @router.get("/{game_id}/predict", response_model=GamePredictionResponse)
 async def predict_game(
-    game_id: str = Path(..., pattern=r"^[0-9]{10}$", description="NBA game ID"),
+    game_id: str = Path(..., pattern=GAME_ID_PATTERN, description="NBA or ESPN game ID"),
     as_of: datetime | None = Query(None, description="Prediction as-of datetime"),
-    nocache: bool = Query(False, description="Skip cache lookup"),
+    nocache: bool = Query(
+        False,
+        description="Skip cache lookup. Requires a valid X-Invalidation-Token header.",
+    ),
+    x_invalidation_token: str | None = Header(None, alias="X-Invalidation-Token"),
     session: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ) -> GamePredictionResponse:
     cache_key = f"pred:game:{game_id}"
     if nocache:
+        # Cache bypass forces a full recompute (feature generation + model
+        # inference for every player) — gate it behind the invalidation token
+        # so anonymous callers can't evict the cache or burn CPU at will.
+        if not _invalidation_token_valid(x_invalidation_token):
+            raise HTTPException(
+                status_code=403,
+                detail="nocache requires a valid X-Invalidation-Token header",
+            )
         await redis.delete(cache_key)
     else:
         cached = await get_cached(redis, cache_key, GamePredictionResponse)

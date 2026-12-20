@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Tha Paint** — an NBA Statline Predictor. A machine learning system that predicts NBA player and team statlines for any given matchup. It powers four outputs:
+**Chalk** — an NBA Statline Predictor. A machine learning system that predicts NBA player and team statlines for any given matchup. It powers four outputs:
 - Player stat predictions (PTS, REB, AST, STL, BLK, TO, 3PM, FG%)
 - Team-level game projections (total points, pace, offensive/defensive rating)
 - Over/under probability distributions for sports betting
@@ -34,7 +34,7 @@ The architecture overview lives in `docs/OVERVIEW.md`, and phase planning docs l
 ## Repo Structure
 
 ```
-tha_paint/
+chalk/
 ├── CLAUDE.md                        ← you are here
 ├── .agents/
 │   └── skills/                      ← repo agent skill files
@@ -45,7 +45,7 @@ tha_paint/
 │       └── model-training/
 ├── alembic/                         ← database migrations
 │   └── versions/
-├── tha_paint/
+├── chalk/
 │   ├── __init__.py
 │   ├── config.py                    ← settings via pydantic-settings
 │   ├── db/
@@ -193,6 +193,9 @@ This enables independent feature sets and easier debugging per stat.
 **`validate_row_counts` — warn, don't raise:**
 When yesterday's `player_game_logs` count is zero (e.g. stats ingestion was skipped or timed out), `validate_row_counts` emits a `validation_failed_no_player_logs` warning and sets `failed = True` rather than raising a `RuntimeError`. The cron still exits with code `1` after completion.
 
+**ESPN catch-up backfill (`scripts/backfill_espn_game_logs.py`):**
+When ingest has been off for a while, or stats.nba.com / cdn.nba.com are unreachable, this script fills games, team logs and player logs for a date range from ESPN. It is a read-only dry run unless `--apply` is passed. ESPN event IDs are not NBA game IDs, so games are matched to stored rows by date and teams and an existing game is reused under its stored ID, never duplicated. It only inserts missing rows (plus repairs zero-point team rows); `--overwrite` replaces existing ones. Players are matched by name through `EspnPlayerResolver`; add missing ones to `_HARDCODED_PLAYERS` in `injury_fetcher.py`.
+
 **Playoff mode (active ~April 19, 2026):**
 The system is now operating during the NBA Playoffs. Key differences from regular season:
 - Playoff game IDs use prefix `004` (regular season uses `002`). The helper `_is_playoff_game_id()` detects this from the third character of the game ID.
@@ -209,14 +212,14 @@ The system is now operating during the NBA Playoffs. Key differences from regula
 - Functions / variables: `snake_case`
 - Constants: `UPPER_SNAKE_CASE`
 - DB columns: `snake_case`
-- MLflow experiment names: `tha_paint/{stat}/{model_type}` e.g. `tha_paint/pts/xgboost`
+- MLflow experiment names: `chalk/{stat}/{model_type}` e.g. `chalk/pts/xgboost`
 - MLflow run names: `{player_last_name}_{season}` e.g. `james_2024`
 - API routes: `/v1/{resource}/{id}/{action}` e.g. `/v1/players/2544/predict`
 
 ## Environment Variables (see .env.example)
 
 ```
-DATABASE_URL=postgresql+asyncpg://tha_paint:tha_paint@localhost:5432/tha_paint
+DATABASE_URL=postgresql+asyncpg://chalk:chalk@localhost:5432/chalk
 REDIS_URL=redis://localhost:6379/0
 ODDS_API_KEY=
 MLFLOW_TRACKING_URI=http://localhost:5000
@@ -226,7 +229,7 @@ NBA_API_CACHE_DIR=.cache/nba_api
 
 ## Error Handling Patterns
 
-- Raise custom exceptions from `tha_paint/exceptions.py`: `IngestError`, `FeatureError`, `PredictionError`
+- Raise custom exceptions from `chalk/exceptions.py`: `IngestError`, `FeatureError`, `PredictionError`
 - Never swallow exceptions silently — always log before re-raising
 - Use `structlog` for all logging (structured JSON logs)
 - Retry logic: exponential backoff with jitter, max 5 retries, for all external API calls
@@ -317,3 +320,16 @@ Each entry should summarize:
 - Key metrics or results (MAE scores, test counts, latency numbers)
 - What's pending or broken
 - Next recommended action
+
+## PR Review Flow (CodeRabbit MCP)
+
+After every pull request is created, Claude Code must:
+
+1. **Wait ~60 seconds** for CodeRabbit to complete its automated review
+2. **Fetch the review** via `mcp__coderabbitai__get_coderabbit_reviews` using the repo owner, repo name, and PR number
+3. **Triage comments** — fix all actionable issues (bugs, security, correctness). Skip nitpicks unless they're fast wins
+4. **Commit and push fixes** so the PR diff updates on GitHub
+5. **Re-fetch the review** to confirm addressed comments are resolved
+6. **Hand off to user** with a summary of what was fixed and what (if anything) was intentionally skipped
+
+This flow is mandatory for every PR, not optional.

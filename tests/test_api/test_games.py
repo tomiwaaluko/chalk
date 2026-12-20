@@ -1,5 +1,5 @@
 """Tests for the /v1/games/today endpoint."""
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -7,8 +7,20 @@ from httpx import ASGITransport, AsyncClient
 
 from chalk.api.dependencies import get_db, get_redis
 from chalk.api.main import app
+from chalk.api.routes.games import ET_TZ
 
 INGEST_PATCH = "chalk.api.routes.games.ingest_today_scoreboard"
+
+
+def _today_et() -> date:
+    """The date the route considers "today".
+
+    The route works in US Eastern (the NBA's scheduling zone), not in the
+    process's local zone. Asserting against date.today() passes on a developer
+    machine in ET and fails on a UTC CI runner for the four to five hours
+    between 8 PM ET and midnight ET, when UTC has already rolled over.
+    """
+    return datetime.now(ET_TZ).date()
 
 
 def _make_redis():
@@ -69,7 +81,7 @@ async def test_today_games_returns_empty_list_when_no_games(mock_ingest):
 async def test_today_games_returns_game_list():
     mock_game = MagicMock()
     mock_game.game_id = "0022500100"
-    mock_game.date = date.today()
+    mock_game.date = _today_et()
     mock_game.home_team_id = 1
     mock_game.away_team_id = 2
     mock_game.status = "scheduled"
@@ -140,34 +152,13 @@ async def test_today_games_response_schema(mock_ingest):
 
 @pytest.mark.asyncio
 @patch(INGEST_PATCH, new_callable=AsyncMock, return_value=0)
-async def test_today_games_fallback_to_latest(mock_ingest):
-    """When no games today/tomorrow, falls back to latest date in DB."""
-    latest = date(2026, 3, 7)
-
-    mock_game = MagicMock()
-    mock_game.game_id = "0022500916"
-    mock_game.date = latest
-    mock_game.home_team_id = 10
-    mock_game.away_team_id = 20
-    mock_game.status = "Final"
-
-    mock_home = MagicMock()
-    mock_home.abbreviation = "MIA"
-    mock_away = MagicMock()
-    mock_away.abbreviation = "NYK"
+async def test_today_games_no_stale_fallback(mock_ingest):
+    """When no current slate exists, return empty list rather than stale games."""
 
     empty = _make_empty_result()
-    max_date_result = MagicMock()
-    max_date_result.scalars.return_value.all.return_value = []
-    max_date_result.scalar.return_value = latest
-    fallback_result = _make_games_result([mock_game])
 
     db = AsyncMock()
-    # Calls: 1=today, 2=tomorrow, 3=max(date), 4=games for latest date
-    db.execute = AsyncMock(side_effect=[empty, empty, max_date_result, fallback_result])
-    db.get = AsyncMock(
-        side_effect=lambda model, tid: mock_home if tid == 10 else mock_away
-    )
+    db.execute = AsyncMock(side_effect=[empty, empty])
 
     redis = _make_redis()
 
@@ -185,10 +176,10 @@ async def test_today_games_fallback_to_latest(mock_ingest):
             resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["date"] == "2026-03-07"
-        assert len(data["games"]) == 1
-        assert data["games"][0]["game_id"] == "0022500916"
-        assert data["games"][0]["home_team"] == "MIA"
+        # The route's "today" is the US Eastern date; date.today() is the runner's (UTC in
+        # CI), which is a day ahead between midnight and 5 AM UTC.
+        assert data["date"] == str(_today_et())
+        assert data["games"] == []
     finally:
         app.dependency_overrides.clear()
 
@@ -198,7 +189,7 @@ async def test_today_games_auto_ingest_fallback():
     """When no games in DB, auto-ingest from NBA API fetches them."""
     mock_game = MagicMock()
     mock_game.game_id = "0022500921"
-    mock_game.date = date.today()
+    mock_game.date = _today_et()
     mock_game.home_team_id = 1
     mock_game.away_team_id = 2
     mock_game.status = "scheduled"

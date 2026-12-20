@@ -1,5 +1,6 @@
 """Player props routes — over/under probabilities vs. Vegas lines."""
-from datetime import date, datetime
+import json
+from datetime import date
 
 import redis.asyncio as aioredis
 import structlog
@@ -7,9 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chalk.api.cache import get_cached, set_cached
 from chalk.api.dependencies import get_db, get_redis
-from chalk.api.schemas import OverUnderResponse
+from chalk.api.schemas import GAME_ID_PATTERN, OverUnderResponse
 from chalk.betting.over_under import (
     american_to_implied_probability,
     calculate_edge,
@@ -17,8 +17,8 @@ from chalk.betting.over_under import (
     over_probability,
     remove_vig,
 )
-from chalk.db.models import BettingLine, Game, Player, PlayerGameLog
-from chalk.exceptions import PredictionError
+from chalk.db.models import BettingLine
+from chalk.exceptions import NotFoundError
 from chalk.predictions.player import predict_player
 
 log = structlog.get_logger()
@@ -32,7 +32,7 @@ ALLOWED_STATS = frozenset({"pts", "reb", "ast", "fg3m", "stl", "blk", "to_commit
 @router.get("/{player_id}/props", response_model=list[OverUnderResponse])
 async def player_props(
     player_id: int = Path(..., gt=0, description="Player ID"),
-    game_id: str = Query(..., description="NBA game ID", pattern=r"^[0-9]{10}$"),
+    game_id: str = Query(..., description="NBA or ESPN game ID", pattern=GAME_ID_PATTERN),
     stats: list[str] = Query(default=DEFAULT_STATS),
     session: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
@@ -41,25 +41,30 @@ async def player_props(
     invalid = [s for s in stats if s not in ALLOWED_STATS]
     if invalid:
         raise HTTPException(status_code=422, detail=f"Invalid stats: {invalid}. Allowed: {sorted(ALLOWED_STATS)}")
-    cache_key = f"props:player:{player_id}:game:{game_id}"
-    cached = await get_cached(redis, cache_key, list)
-    # list won't deserialize properly, handle manually
+    # Include the stat selection in the key so different ?stats= requests
+    # don't serve each other's cached responses.
+    cache_key = f"props:player:{player_id}:game:{game_id}:stats:{','.join(sorted(stats))}"
+    # Cached value is a JSON list, not a single Pydantic model — deserialize manually
     try:
         raw = await redis.get(cache_key)
         if raw:
-            import json
             data = json.loads(raw)
             return [OverUnderResponse(**item) for item in data]
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("props_cache_read_failed", cache_key=cache_key, error=str(e))
 
     as_of_date = date.today()
 
     # Get player prediction
     try:
         prediction = await predict_player(session, player_id, game_id, as_of_date)
-    except PredictionError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    except NotFoundError as e:
+        # Safe to echo: NotFoundError messages are authored in this codebase
+        # and contain only identifiers the caller already supplied. A bare
+        # PredictionError is deliberately NOT caught here - it falls through to
+        # the app-level handler, which logs the real error and returns a
+        # generic message rather than leaking upstream or driver text.
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
     pred_map = {p.stat: p for p in prediction.predictions}
 
@@ -112,9 +117,8 @@ async def player_props(
 
     # Cache response
     try:
-        import json
         await redis.setex(cache_key, 900, json.dumps([r.model_dump() for r in responses]))
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("props_cache_write_failed", cache_key=cache_key, error=str(e))
 
     return responses

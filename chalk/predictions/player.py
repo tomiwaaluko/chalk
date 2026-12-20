@@ -1,7 +1,6 @@
 """Player prediction engine — generates full statline predictions."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
-import numpy as np
 import pandas as pd
 import structlog
 from sqlalchemy import select
@@ -13,8 +12,8 @@ from chalk.api.schemas import (
     PlayerPredictionResponse,
     StatPrediction,
 )
-from chalk.db.models import Game, Injury, Player, PlayerGameLog, Team
-from chalk.exceptions import PredictionError
+from chalk.db.models import Game, Injury, Player, Team
+from chalk.exceptions import NotFoundError, PredictionError
 from chalk.features.pipeline import generate_features
 from chalk.models.registry import (
     get_model_version,
@@ -43,12 +42,12 @@ async def predict_player(
     # Load player and game
     player = await session.get(Player, player_id)
     if not player:
-        raise PredictionError(f"Player {player_id} not found")
+        raise NotFoundError(f"Player {player_id} not found")
 
     result = await session.execute(select(Game).where(Game.game_id == game_id))
     game = result.scalar_one_or_none()
     if not game:
-        raise PredictionError(f"Game {game_id} not found")
+        raise NotFoundError(f"Game {game_id} not found")
 
     # Determine opponent
     if game.home_team_id == player.team_id:
@@ -176,6 +175,10 @@ def _compute_fantasy_scores(predictions: list[StatPrediction]) -> FantasyScores:
     )
 
 
+def _normalize_injury_status(status: str | None) -> str:
+    return (status or "").strip().lower()
+
+
 async def _get_injury_context(
     session: AsyncSession,
     player_id: int,
@@ -183,19 +186,23 @@ async def _get_injury_context(
     as_of_date: date,
 ) -> InjuryContext:
     """Build injury context for a player prediction."""
+    recent_cutoff = as_of_date - timedelta(days=7)
+
     # Check player's own status
     result = await session.execute(
         select(Injury)
         .where(Injury.player_id == player_id)
         .where(Injury.report_date <= as_of_date)
+        .where(Injury.report_date >= recent_cutoff)
         .order_by(Injury.report_date.desc())
         .limit(1)
     )
     own_injury = result.scalar_one_or_none()
     player_status = "active"
-    if own_injury and own_injury.status in ("Out", "out"):
+    own_status = _normalize_injury_status(own_injury.status) if own_injury else ""
+    if own_status == "out":
         player_status = "out"
-    elif own_injury and own_injury.status in ("Questionable", "questionable", "Doubtful", "doubtful"):
+    elif own_status in ("questionable", "doubtful"):
         player_status = "questionable"
 
     # Find absent teammates
@@ -205,7 +212,8 @@ async def _get_injury_context(
         .where(Player.team_id == team_id)
         .where(Injury.player_id != player_id)
         .where(Injury.report_date <= as_of_date)
-        .where(Injury.status.in_(["Out", "out"]))
+        .where(Injury.report_date >= recent_cutoff)
+        .order_by(Injury.player_id, Injury.report_date.desc())
     )
     absent_rows = result.all()
     # Deduplicate by player — keep most recent report
@@ -214,7 +222,8 @@ async def _get_injury_context(
     for injury, player in absent_rows:
         if player.player_id not in seen:
             seen.add(player.player_id)
-            absent_names.append(player.name)
+            if _normalize_injury_status(injury.status) == "out":
+                absent_names.append(player.name)
 
     # Simple opportunity adjustment: +5% per absent teammate (capped at +25%)
     adj = min(1.25, 1.0 + 0.05 * len(absent_names))

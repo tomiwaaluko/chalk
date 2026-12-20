@@ -1,7 +1,9 @@
 """Seed reference data (teams, players) into the database."""
 import structlog
 from nba_api.stats.static import teams as nba_teams
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chalk.db.models import Game, Player, Team
@@ -101,21 +103,105 @@ async def upsert_player(session: AsyncSession, player_id: int, name: str, team_i
     await session.execute(stmt)
 
 
+async def _filter_new_matchups(session: AsyncSession, game_rows: list[dict]) -> list[dict]:
+    """Drop rows with invalid teams or whose matchup already exists under another game_id."""
+    filtered_rows = []
+    seen_matchups: set[tuple] = set()
+    for row in game_rows:
+        if not row["home_team_id"] or not row["away_team_id"]:
+            log.warning(
+                "game_invalid_team_ids_skipped",
+                incoming_game_id=row["game_id"],
+                date=str(row["date"]),
+                home_team_id=row["home_team_id"],
+                away_team_id=row["away_team_id"],
+            )
+            continue
+
+        matchup_key = (row["date"], row["home_team_id"], row["away_team_id"])
+        if matchup_key in seen_matchups:
+            log.info(
+                "game_matchup_batch_duplicate_skipped",
+                incoming_game_id=row["game_id"],
+                date=str(row["date"]),
+                home_team_id=row["home_team_id"],
+                away_team_id=row["away_team_id"],
+            )
+            continue
+
+        existing_result = await session.execute(
+            select(Game.game_id)
+            .where(Game.date == row["date"])
+            .where(Game.home_team_id == row["home_team_id"])
+            .where(Game.away_team_id == row["away_team_id"])
+            .limit(1)
+        )
+        existing_game_id = existing_result.scalar_one_or_none()
+        if existing_game_id and existing_game_id != row["game_id"]:
+            log.info(
+                "game_matchup_duplicate_skipped",
+                existing_game_id=existing_game_id,
+                incoming_game_id=row["game_id"],
+                date=str(row["date"]),
+                home_team_id=row["home_team_id"],
+                away_team_id=row["away_team_id"],
+            )
+            continue
+        seen_matchups.add(matchup_key)
+        filtered_rows.append(row)
+    return filtered_rows
+
+
 async def upsert_games(session: AsyncSession, game_rows: list[dict]) -> None:
     """Upsert game records. Each dict needs: game_id, date, season, home_team_id, away_team_id.
 
-    Optional key ``is_playoffs`` (bool) will be updated on conflict so that
-    games initially seeded as regular-season can be corrected later.
+    On conflict the following fields are refreshed: date, season, home_team_id,
+    away_team_id, is_playoffs. ``status`` is only overwritten by rows that carry
+    one, so a re-ingest from season logs (which omit status) never overwrites a
+    "final" status set by the scoreboard ingest.
+
+    The matchup pre-check and the insert are not atomic: a concurrent ingest can
+    commit the same matchup under a different game_id in between, which violates
+    ``uq_game_matchup``. The insert runs in a savepoint so that violation leaves
+    the caller's transaction usable, and the batch is re-filtered and retried once.
     """
     if not game_rows:
         return
-    stmt = pg_insert(Game).values(game_rows)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["game_id"],
-        set_={
-            "home_team_id": stmt.excluded.home_team_id,
-            "away_team_id": stmt.excluded.away_team_id,
-            "is_playoffs": stmt.excluded.is_playoffs,
-        },
-    )
-    await session.execute(stmt)
+    for attempt in range(2):
+        filtered_rows = await _filter_new_matchups(session, game_rows)
+        if not filtered_rows:
+            return
+        with_status = [row for row in filtered_rows if row.get("status") is not None]
+        without_status = [
+            {key: value for key, value in row.items() if key != "status"}
+            for row in filtered_rows
+            if row.get("status") is None
+        ]
+        try:
+            async with session.begin_nested():
+                for rows, update_status in ((with_status, True), (without_status, False)):
+                    if rows:
+                        await session.execute(_games_upsert_stmt(rows, update_status))
+            return
+        except IntegrityError:
+            if attempt:
+                log.error("game_upsert_integrity_error", rows=len(filtered_rows))
+                raise
+            log.warning("game_matchup_race_retry", rows=len(filtered_rows))
+
+
+def _games_upsert_stmt(rows: list[dict], update_status: bool):
+    stmt = pg_insert(Game).values(rows)
+    set_ = {
+        "date": stmt.excluded.date,
+        "season": stmt.excluded.season,
+        "home_team_id": stmt.excluded.home_team_id,
+        "away_team_id": stmt.excluded.away_team_id,
+        "is_playoffs": stmt.excluded.is_playoffs,
+    }
+    # Rows without a status insert the column default, so EXCLUDED.status is
+    # "scheduled" rather than NULL. Leave status out of the update for them or
+    # a season-log re-ingest would reset a "final" game.
+    if update_status:
+        set_["status"] = stmt.excluded.status
+    return stmt.on_conflict_do_update(index_elements=["game_id"], set_=set_)

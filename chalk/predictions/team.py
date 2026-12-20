@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chalk.api.schemas import TeamPredictionResponse
 from chalk.db.models import Game, Team, TeamGameLog
-from chalk.exceptions import PredictionError
+from chalk.exceptions import NotFoundError
 from chalk.models.registry import get_model_version, load_model
 
 log = structlog.get_logger()
@@ -23,12 +23,12 @@ async def predict_team(
     """Generate team-level prediction for a game."""
     team = await session.get(Team, team_id)
     if not team:
-        raise PredictionError(f"Team {team_id} not found")
+        raise NotFoundError(f"Team {team_id} not found")
 
     result = await session.execute(select(Game).where(Game.game_id == game_id))
     game = result.scalar_one_or_none()
     if not game:
-        raise PredictionError(f"Game {game_id} not found")
+        raise NotFoundError(f"Game {game_id} not found")
 
     if game.home_team_id == team_id:
         opp_team_id = game.away_team_id
@@ -97,10 +97,10 @@ async def _build_team_features(
                 for col in ["pts", "pace", "off_rtg", "def_rtg"]:
                     features[f"{prefix}_{col}_avg_{window}g"] = 0.0
                 continue
-            features[f"{prefix}_pts_avg_{window}g"] = sum(l.pts for l in subset) / len(subset)
-            features[f"{prefix}_pace_avg_{window}g"] = sum(l.pace for l in subset) / len(subset)
-            features[f"{prefix}_off_rtg_avg_{window}g"] = sum(l.off_rtg for l in subset) / len(subset)
-            features[f"{prefix}_def_rtg_avg_{window}g"] = sum(l.def_rtg for l in subset) / len(subset)
+            features[f"{prefix}_pts_avg_{window}g"] = sum(log.pts for log in subset) / len(subset)
+            features[f"{prefix}_pace_avg_{window}g"] = sum(log.pace for log in subset) / len(subset)
+            features[f"{prefix}_off_rtg_avg_{window}g"] = sum(log.off_rtg for log in subset) / len(subset)
+            features[f"{prefix}_def_rtg_avg_{window}g"] = sum(log.def_rtg for log in subset) / len(subset)
 
     features["is_home"] = 1.0 if is_home else 0.0
     return features

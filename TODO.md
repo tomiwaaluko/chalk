@@ -1,4 +1,4 @@
-# The Paint — Project TODO
+# Chalk — Project TODO
 
 ## How to Use This File
 At the start of every Claude Code session, read this file and the current phase file.
@@ -9,9 +9,250 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
+
+Done:
+- [x] `origin/main` merged into `railway`; `requirements.txt` conflict resolved by keeping the uv lockfile
+- [x] Odds API: retry with backoff, API key no longer in error text, live lines and point-less props skipped
+- [x] `upsert_games`: savepoint + one retry on a matchup race; status-less rows no longer reset `final` to `scheduled`
+- [x] Injury status casing, MLB corrupt-cache handling, odds step skipped without `ODDS_API_KEY`
+- [x] Migrations `d4e5f6a7b8c9` (downgrade) and `e5f6a7b8c9d0` (newest betting line wins) fixed and run on Postgres 16
+- [x] `evaluate_baseline.py` reports zero-filled features and skipped rows
+- [x] Daily box-score fallback: ESPN runs for each game the CDN missed, not only when the CDN returned nothing
+- [x] ESPN daily ingest refreshes `players.team_id` of existing players from their latest stored game
+- [x] Injury ingest records a recovery (`Active` row) when a player drops off a non-empty ESPN feed, so the 7-day lookback stops counting him absent
+
+Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/predictions/player.py`,
+`chalk/mlb/fetcher.py`, `chalk/ingestion/nba_fetcher.py`, `chalk/ingestion/espn_backfill.py`, `chalk/ingestion/injury_fetcher.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
+three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
+
+Open:
+- [ ] Railway staging `web` fails to start until `ALLOWED_ORIGINS` no longer contains `*` (operator)
+- [ ] Production `web` needs the same variable set before it deploys this code
+
+### Security hardening (2026-07-26, branch `chore/security`)
+
+Done:
+- [x] Rate-limit client-IP derivation driven by `TRUSTED_PROXY_HOPS` (was an implied hop count)
+- [x] Rate limiter degrades to a bounded in-process counter instead of failing open
+- [x] `NotFoundError` split so route handlers can no longer bypass error sanitization
+- [x] MLflow/Optuna moved to a `training` extra — runtime lockfile 115 -> 62 packages
+- [x] `ALLOWED_ORIGINS="*"` rejected at startup
+- [x] CSP/HSTS/COOP added, with `/docs` and `/redoc` exempted
+- [x] `game_id` pattern on `DELETE /v1/games/{id}/cache`
+- [x] Ruff `S` ruleset enabled, all 14 findings triaged
+- [x] docker-compose: broken Fernet default and Airflow admin password now fail closed; ports bound to loopback
+- [x] Dashboard served by `serve`, not `vite preview`; wildcard host removed
+- [x] `MODEL_DIR` no longer CWD-relative
+- [x] Raw-SQL f-string parameterized
+- [x] CI: pip-audit, npm audit, gitleaks; Dependabot targeting `railway`
+- [x] `SECURITY.md` states the threat model (unauthenticated API, public `/docs`, pickle-based model loading)
+
+Open, needs an operator decision:
+- [ ] Confirm `TRUSTED_PROXY_HOPS=1` matches the live Railway topology
+- [ ] Set `ALLOWED_ORIGINS` explicitly in Railway (the default bakes in a localhost origin)
+- [ ] Decide whether to authenticate the public API — deliberately out of scope, breaks the dashboard
+- [ ] Consider hash-pinning `models/*.joblib`; they execute code on load at web-process startup
+
+
 **Active Phase:** Phase 9 - AI Injury Agent
 **Current Task:** ESPN/Gemini injury ingestion pipeline and dashboard injury status defaults
-**Last Updated:** Session 10
+**Last Updated:** Session 12
+
+---
+
+## Dashboard redesign — landing page + board (2026-09-10)
+
+Branch `claude/landing-page-redesign-4ubp92`. Applied the refero-design
+methodology; Refero MCP was unavailable, so the direction was locked against the
+skill's bundled craft references and validated against rendered screenshots.
+
+- **What & why:** both surfaces read as generic AI-generated marketing — gradient
+  headline, blur blob, symmetric card grid, and a "dashboard preview" built from
+  grey rectangles. Rebuilt on a market-terminal direction with purpose-named
+  tokens and one signature graphic (the projection rail) shared by both surfaces.
+- **Files:** `dashboard/src/index.css`, `index.html`, `src/main.tsx`,
+  `src/App.tsx`, `src/pages/LandingPage.tsx`, new `src/components/Rail/*` and
+  `src/components/marketing/*`, plus rewrites of `PlayerCard`, `StatDistribution`,
+  `GameCard`, `GameDetailView`, `PropsBoard`, `FantasyBoard`, `InjuryBadge`.
+- **Status:** complete. `tsc`, `eslint` and `vite build` clean; Playwright pass at
+  desktop and mobile with no console errors and no horizontal overflow.
+- **Issues found and fixed along the way:**
+  - `Inter` was declared in CSS but never loaded — the UI had been rendering in
+    `system-ui`. Now self-hosted via `@fontsource-variable`.
+  - The props board's "Model" column rendered `line` twice (the source comment
+    admitted it). Now compares model vs. book-implied probability.
+  - The landing page claimed "Vegas-beating accuracy" and "beating Vegas on 4/4
+    stats"; the repo's own numbers do not support it (points MAE 4.906 vs a ~4.5
+    baseline). Copy now states the gap.
+  - The footer credited XGBoost; production has used LightGBM since Phase 8.
+- **Deferred:** real book lines in `PlayerCard` (blocked on the stubbed odds
+  fetcher); no committed visual-regression baseline.
+
+---
+
+## Dashboard hosting — Vercel config prepared (2026-12-19)
+
+Branch `chore/vercel-dashboard-config`. Config and docs only; nothing was
+deployed and nothing on Railway changed.
+
+- **What & why:** the dashboard is moving from the Railway `thepaint` service to
+  Vercel while the API, crons and Redis stay on Railway. Added
+  `dashboard/vercel.json` (Vite preset, `npm ci`, SPA rewrite that leaves
+  `/assets/*` alone) and a Vercel-only build check that fails when
+  `VITE_API_URL` is missing or malformed. Replaced the Vite template README
+  with real docs: env vars, deploy steps, the `ALLOWED_ORIGINS` change and what
+  removing `thepaint` involves.
+- **Files:** `dashboard/vercel.json`, `dashboard/scripts/check-api-url.mjs`,
+  `dashboard/README.md`.
+- **Status:** config ready, not deployed. No Vercel project exists for this repo.
+- **Deferred (user steps, see `dashboard/README.md`):** create the Vercel
+  project (root `dashboard`, production branch `railway`), set `VITE_API_URL`,
+  add the Vercel origin to `ALLOWED_ORIGINS` on `web`, then retire `thepaint`.
+- **Found along the way:** before PR #37 the board shows "No games scheduled"
+  when the API is unreachable, which looks like an empty slate. PR #37 replaces
+  that with an explicit error state.
+
+---
+
+## ESPN Game-Log Backfill (2026-12-19)
+
+Branch `t3/backfill-game-log-stats` (PR into `railway`).
+
+- **What & why:** ingest has been off since about 2026-05-20 and the crons stay
+  off (cost). stats.nba.com and cdn.nba.com are unreachable from the dev
+  machine, so the catch-up uses ESPN's public API. The existing ESPN parser
+  wrote 0 points for every team row and could not resolve traded players or
+  2026 rookies, so it was fixed first.
+- **Files:** `chalk/ingestion/espn_backfill.py` (new),
+  `scripts/backfill_espn_game_logs.py` (new), `chalk/ingestion/nba_fetcher.py`,
+  `chalk/ingestion/injury_fetcher.py`, `scripts/ingest_recent.py`,
+  `tests/test_ingestion/test_espn_backfill.py` (new),
+  `tests/test_ingestion/test_nba_fetcher_espn.py` (new),
+  `tests/test_ingestion/test_injury_fetcher.py`, `tests/fixtures/espn/` (new).
+- **Status:** code done and proven on a local Docker Postgres. **Production
+  not touched** — the Supabase project is paused (DNS for the project no
+  longer resolves; pooler answers "tenant/user not found").
+- **To run after the Supabase restore** (local process, no Railway compute;
+  `<id>` is the Railway project ID of `chalk`, from `railway list --json`):
+  1. `railway run -p <id> --environment production --service web -- python -m scripts.backfill_espn_game_logs`
+     — read-only dry run. Start defaults to 3 days before the latest stored
+     player log; check the report's `plan`, `problems` and `worth a look`.
+  2. Same command with `--apply`. Re-running is safe.
+- **Deferred / discovered:**
+  - `_fetch_scoreboard_cdn` ignores its `game_date` argument (the CDN only
+    serves today's slate), so a CDN fallback for "yesterday" can store games
+    under the wrong date. The backfill detects such rows ("same teams already
+    stored one day off") and skips them instead of duplicating; the fallback
+    itself is unchanged.
+  - Team `pace` / `off_rtg` / `def_rtg` / `ts_pct` are 0.0 on every ingest
+    path, not only ESPN's.
+
+---
+
+## Security Audit — CHA-8 Error-Response Hardening (2026-07-06, follow-up)
+
+Branch `claude/repo-security-audit-ljdr3d` (restarted from `railway` after
+PR #34 merged). Implements Linear CHA-8.
+
+- **What & why:** the `PredictionError`/`IngestError` app-level handlers
+  echoed `str(exc)` to clients with status 500 — raw upstream error text
+  (URLs, hostnames, driver messages) is reconnaissance data. Handlers now
+  log the real error via structlog and return a generic message + type.
+  `FeatureError` 422 keeps input-related detail. The ticket's other two
+  items (constant-time token compare, CORS guidance) shipped in PR #34.
+- **Files:** `chalk/api/main.py`, `tests/test_api/test_error_handlers.py` (new).
+- **Status:** 321 tests passing; ruff clean.
+
+---
+
+## Security Audit — High-Priority Fixes (2026-07-06)
+
+Branch `claude/repo-security-audit-ljdr3d` (PR into `railway`). Implements the
+three High tickets from the Linear security audit (CHA-5, CHA-6, CHA-7).
+
+- **CHA-6 (CI):** New `.github/workflows/ci.yml` — backend job (ruff check +
+  pytest on the pinned dev lockfile) and dashboard job (npm ci + lint +
+  build) on every PR/push to `railway`/`main`. Added `[tool.ruff]` config to
+  `pyproject.toml` (default E/F rules, py311) and fixed all 86 pre-existing
+  lint errors (unused imports, ambiguous `l` names, `== True` SQLAlchemy
+  comparisons, one real dead-code find in `props.py`, one eslint error in
+  `dashboard/src/main.tsx`).
+- **CHA-7 (supply chain):** Pinned lockfiles `requirements.txt` (prod) +
+  `requirements-dev.txt` (dev/CI) generated via `uv pip compile`. Dockerfile
+  now installs from the lockfile, pins base image `python:3.11.15-slim`, and
+  runs as non-root user `chalk`. Verified all 18 committed model artifacts
+  load under the pinned versions and that the prod lockfile alone supports
+  the API (import + model load + uvicorn).
+- **CHA-5 (abuse protection):** New `chalk/api/ratelimit.py` — Redis-backed
+  fixed-window per-IP rate limiting (120/min default, 30/min for
+  /predict|/props|/fantasy, fail-open on Redis errors, /v1/health exempt).
+  `nocache=true` on `GET /v1/games/{id}/predict` now requires a valid
+  `X-Invalidation-Token` (constant-time compare, shared with the DELETE
+  cache route). `/v1/games/today` auto-ingest is guarded by a 30s Redis
+  NX lock so concurrent cache misses can't stampede the NBA API.
+- **Files:** `.github/workflows/ci.yml`, `pyproject.toml`, `requirements*.txt`,
+  `Dockerfile`, `chalk/api/{ratelimit,main,config}.py`,
+  `chalk/api/routes/games.py`, `tests/test_api/test_ratelimit.py`,
+  `tests/conftest.py` (autouse rate-limit disable), `.env.example`,
+  `README.md`, `CONTRIBUTING.md`, plus mechanical lint fixes across 38 files.
+- **Status:** 318 tests passing (baseline 309 + 9 new); ruff clean;
+  dashboard lint + build clean. Deferred: `ruff format` normalization
+  (104 files — separate mechanical PR), Docker build itself unverifiable in
+  the dev sandbox (no daemon) — Railway build on deploy is the check.
+
+---
+
+## MLB Expansion — Slice 1: Data Foundation (2026-07-05)
+
+Branch `feature/mlb-expansion` (PR into `railway`). First slice of the second
+sport: additive `chalk/mlb/` package — **zero NBA behavior changed**.
+
+- **What & why:** MLB chosen over NFL (daily cadence matches the cron
+  architecture; 162-game samples; clean batter-vs-pitcher matchup unit).
+  Sliced delivery: data foundation first; features → models → API/betting/
+  fantasy as follow-up branches. Option A layout (core/nba/mlb packages) is
+  the agreed target; the NBA→`nba/` move is deferred to a `/chalk-refactor`
+  branch (additive-first decision).
+- **Files:** `chalk/mlb/{models,fetcher,validate}.py`, migration
+  `f6a7b8c9d0e1_add_mlb_tables`, `scripts/mlb_backfill.py`,
+  `scripts/mlb_ingest_daily.py`, `tests/test_mlb/` (5 fixture files, 58 tests
+  incl. scaffold), settings in `chalk/config.py` + `.env.example`, five specs
+  in `specs/feature-mlb-expansion/`.
+- **Status:** ✅ **merged (PR #28 → `railway`) and deployed.** Migration
+  `f6a7b8c9d0e1` applied to production Supabase (`ulzrnfpwmhkzmfiqvtns`); 5
+  `mlb_*` tables live with RLS enabled, `alembic_version` at `f6a7b8c9d0e1`, NBA
+  data untouched. 301 passed full suite; one pre-existing timezone flake in
+  `test_today_games_no_stale_fallback` unrelated to diff. Independent 8-angle +
+  CodeRabbit review done, all findings fixed. **Remaining operator step: run
+  `python scripts/mlb_backfill.py`** from an env that can reach statsapi.mlb.com
+  (the agent sandbox proxy blocks it; the DB is ready and empty).
+- **Deferred / discovered:** pitcher decision-flag verification on first live
+  ingest; `bats/throws/birth_date` enrichment; shared-helper extraction into
+  `core/` (with the refactor branch); NBA games-API timezone flake fix.
+
+---
+
+## Tooling — Chalk Dev Flow (2026-07-04)
+
+Agentic, self-correcting Git workflows under `.claude/`, Compound-Engineering-style.
+Not a product phase — a process scaffold you invoke per branch type.
+
+- **What & why:** run one slash command per branch type (e.g. `/chalk-feature`,
+  `/chalk-bugfix`) and it drives the whole loop — branch off `railway`, produce the five
+  specs, TDD the code, ship a PR into `railway` — looping back to an earlier phase when a
+  later one fails.
+- **Structure (Windsurf-style two layers):**
+  - `.claude/commands/chalk-*.md` (13) — self-contained branch-type orchestrators with
+    `## MCP Integration`, `## Resuming`, `## Steps` (loop-backs + loop caps).
+  - `.claude/skills/chalk-*/SKILL.md` (6) — phase building blocks: brainstorm, plan,
+    work, review, ship, compound.
+  - `.claude/templates/*.md` (5); `.claude/README.md`; `specs/` output dir.
+- **Rules baked in:** branch off `railway`, PR into `railway`, `main` only via the
+  `railway → main` promotion in `/chalk-release`; MCP-aware (uses connected servers);
+  Chalk non-negotiables (`as_of_date`, upsert, async, one-model-per-stat, walk-forward).
+- **Status:** complete and ready to dogfood. No application code changed.
+- **Deferred:** tune per-type steps/loop caps from real usage.
 
 ---
 
@@ -226,7 +467,7 @@ Track every significant architectural decision here so future sessions don't re-
 | DB | PostgreSQL + TimescaleDB | Time-series optimized, free | Pre-build |
 | API framework | FastAPI async | Performance, async-native | Pre-build |
 | Model structure | One model per stat | Easier debugging, independent feature sets | Pre-build |
-| Project name | The Paint | Betting slang for the court / paint area; clean brand | Pre-build |
+| Project name | Chalk | Betting slang for the court / paint area; clean brand | Pre-build |
 | Production DB | Supabase (Session Pooler) | Railway is IPv4-only; Direct Connection incompatible; Transaction Pooler breaks asyncpg | 2026-03-16 |
 | Production scheduling | Railway Cron Jobs (not Airflow) | Airflow requires 3 services + overhead; Railway cron is zero-infra | 2026-03-16 |
 | Production builder | Dockerfile (not Railpack) | Railpack doesn't install the `chalk` package; Dockerfile ensures full env | 2026-03-16 |

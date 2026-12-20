@@ -1,186 +1,309 @@
-# Tha Paint — NBA Statline Predictor — Project Overview
+# Chalk - Project Overview
 
 ## Project Purpose
 
-**Tha Paint** (Python package: `chalk`) is a machine learning system that predicts NBA player and team statlines for any given matchup. It powers four distinct outputs:
+**Chalk is a machine learning system** for NBA player, team, prop, and fantasy projections. It ingests sports data, engineers time-aware prediction features, trains stat-specific models, and serves model outputs through a FastAPI backend and a Vite + React + TypeScript dashboard. The Python package is `chalk`; the frontend lives in `dashboard/`.
 
-1. **Player stat predictions** — PTS, REB, AST, STL, BLK, TO, 3PM, FG% for a given player vs. a given opponent
-2. **Team-level game projections** — total points, pace, offensive/defensive rating
-3. **Over/under probability distributions** — for sports betting analysis, with edge calculations against posted lines
-4. **Fantasy scoring projections** — DraftKings, FanDuel, and Yahoo formats
+The current production-facing NBA surface supports:
 
-The system ingests raw data from the NBA API, live odds, and injury reports, runs it through scikit-learn feature pipelines, and serves predictions via a FastAPI REST API. A React dashboard with Recharts visualizes the outputs. The backend is deployed on Railway with cron-based scheduled ingestion; Apache Airflow is used locally.
+1. **Player stat predictions** for PTS, REB, AST, STL, BLK, turnovers, and 3PM.
+2. **Team and game projections** for matchup-level slate analysis.
+3. **Over/under probability and edge views** against stored sportsbook lines.
+4. **Fantasy projections** for DraftKings, FanDuel, and Yahoo-style scoring.
+5. **Daily slate discovery** with cache-aware fallback ingestion for NBA scoreboard data.
 
----
+The repository has also started a second-sport expansion. MLB slice 1 is implemented as a data foundation only: schema, StatsAPI fetcher, validation helpers, resumable backfill, and a cron-ready daily ingest runner. MLB feature engineering, models, API routes, betting views, and fantasy views are planned follow-up work.
 
-## Tech Stack & Rationale
+## Current State
+
+Chalk includes working machine learning and product foundations for:
+
+- NBA data ingestion from `nba_api`, CDN scoreboard fallback, odds ingestion, and Gemini-backed injury ingestion.
+- PostgreSQL schemas and Alembic migrations for NBA prediction data, betting lines, injury reports, predictions, and MLB data tables.
+- Feature engineering with rolling, opponent, situational, roster, usage, and Vegas-line features.
+- Per-stat model training with XGBoost/LightGBM, quantile outputs, ensemble and tuning modules, MLflow registry integration, and baseline evaluation tooling.
+- FastAPI routes under `/v1` with Redis-backed response caching.
+- React dashboard views for slate, player cards, stat distributions, prop edges, fantasy projections, and injury status.
+- Railway deployment configs for the API/prediction and ingestion services, plus a separate dashboard deploy config.
+- Local Airflow DAGs for daily ingest, prediction, and monitoring workflows.
+- A pytest suite covering API behavior, ingestion, feature engineering, models, monitoring, DAG structure, betting/fantasy logic, and MLB ingestion foundations.
+
+## Tech Stack
 
 | Layer | Technology | Role |
-|---|---|---|
-| Language | Python 3.11+ | Entire backend, ML, and ingestion |
-| Database | PostgreSQL 15 + TimescaleDB | Time-series player/game data with efficient range queries |
-| ORM / Migrations | SQLAlchemy 2.0 + Alembic | Type-safe async ORM; Alembic for schema versioning |
-| Data Processing | pandas + polars | pandas for exploratory/feature work; polars for high-throughput ingestion paths |
-| Feature Pipelines | scikit-learn Pipelines | Composable, serializable feature transformers |
-| ML Models | XGBoost + LightGBM | Gradient boosting; XGBoost for player models, LightGBM for team/pace models |
-| Probabilistic Output | MAPIE + quantile regression | Generates calibrated confidence intervals for O/U probability distributions |
-| Experiment Tracking | MLflow | Model registry, artifact storage, run comparison |
-| Hyperparameter Tuning | Optuna | Bayesian optimization with pruning; `optuna.db` SQLite for local study persistence |
-| API | FastAPI (async) | OpenAPI docs at `/docs`; `asynccontextmanager` lifespan for model warm-up on startup |
-| Caching | Redis (asyncio) | Per-prediction and per-feature caching to avoid repeated NBA API calls |
-| Task Scheduling | Railway Cron Jobs (prod) / Apache Airflow (local) | Daily ingestion, weekly retraining |
-| Frontend | React + Recharts + Vite | Dashboard for visualizing predictions; TypeScript |
-| Containerization | Docker + Docker Compose | Full-stack local dev; separate Railway service configs (`railway.ingest.json`, `railway.predict.json`) |
-| Testing | pytest + pytest-asyncio | Async test support for SQLAlchemy sessions and API routes |
+| --- | --- | --- |
+| Backend | Python 3.11+, FastAPI, pydantic-settings, structlog | API, config, service lifecycle, logging |
+| Database | PostgreSQL, SQLAlchemy 2.0 async, Alembic | Relational storage, migrations, async data access |
+| Cache | Redis asyncio | Prediction, slate, prop, fantasy, and API-response caching |
+| Data ingestion | `nba_api`, `httpx`, ESPN injury data, Gemini, MLB StatsAPI | NBA logs/scoreboards, odds, injuries, MLB schedules and boxscores |
+| Data processing | pandas, polars, numpy | Feature construction, ingestion transforms, model inputs |
+| Modeling | scikit-learn, XGBoost, LightGBM, MAPIE, Optuna, MLflow | Training, intervals, tuning, registry/artifacts |
+| Frontend | React, TypeScript, Vite, Recharts | Dashboard UI and visualization |
+| Scheduling | Railway cron services, Apache Airflow | Production jobs and local orchestration |
+| Testing | pytest, pytest-asyncio, httpx test client | Backend, async route, ingestion, and model tests |
+| Deployment | Docker, Docker Compose, Railway | Local stack and production services |
 
-**Why XGBoost + LightGBM over deep learning:** NBA stat prediction is a tabular regression problem with moderate data volume (~30 seasons × 1,200 games). Gradient boosting is faster to train, more interpretable via feature importance, and less prone to overfitting than deep models on this data size. MAPIE is layered on top to produce prediction intervals rather than point estimates.
+## Repository Layout
 
----
+```text
+chalk/
+  api/
+    main.py                # FastAPI app, middleware, exception handlers, model warmup
+    routes/                # health, players, teams, games, props, fantasy
+    schemas.py             # API response/request models
+    schemas_betting.py     # fantasy/betting response models
+  betting/                 # edge and over/under probability utilities
+  db/                      # shared SQLAlchemy Base, NBA tables, session factory
+  fantasy/                 # platform scoring and fantasy simulations
+  features/                # rolling, opponent, situational, roster, usage, Vegas features
+  ingestion/               # NBA, odds, injury, seed ingestion
+  mlb/                     # MLB StatsAPI fetcher, ORM models, validation
+  models/                  # trainers, registry, quantile, ensemble, tuning, validation
+  monitoring/              # drift and alert helpers
+  predictions/             # player/team prediction engines and distributions
 
-## Architecture Overview
+dashboard/
+  src/                     # Vite + React + TypeScript dashboard
+  public/chalk.svg         # dashboard asset
+  railway.toml             # dashboard deploy config
 
-```
-thepaint/
-├── chalk/                      # Main Python package
-│   ├── api/
-│   │   ├── main.py             # FastAPI entry point; lifespan model pre-load; CORS middleware
-│   │   └── routes/
-│   │       ├── health.py       # /health liveness probe
-│   │       ├── players.py      # /players — stat predictions + distributions
-│   │       ├── teams.py        # /teams — team projections
-│   │       ├── games.py        # /games — upcoming matchup lookup
-│   │       ├── props.py        # /props — O/U edge calculation
-│   │       └── fantasy.py      # /fantasy — DK/FD/Yahoo scoring projections
-│   ├── config.py               # pydantic-settings Settings class; reads env vars
-│   ├── db/
-│   │   ├── session.py          # Async SQLAlchemy engine + session factory
-│   │   └── models.py           # ORM table definitions
-│   ├── ingestion/
-│   │   ├── nba_fetcher.py      # nba_api wrapper with exponential backoff + Redis caching
-│   │   ├── odds_fetcher.py     # Odds API integration (posted lines)
-│   │   └── injury_fetcher.py   # Injury report ingestion
-│   ├── features/
-│   │   ├── rolling.py          # Rolling window averages (3g, 5g, 10g, season)
-│   │   ├── opponent.py         # Opponent defensive profile (pts allowed per position, DRTG)
-│   │   ├── situational.py      # Rest days, home/away, back-to-back flags
-│   │   ├── roster.py           # Injury/teammate availability impact features
-│   │   ├── usage.py            # Usage rate and minute-share features
-│   │   └── pipeline.py         # Master feature pipeline (chains all feature modules)
-│   ├── models/
-│   │   ├── base.py             # Abstract base trainer class
-│   │   ├── player.py           # Per-stat player models (separate model per: pts, reb, ast, fg3m)
-│   │   ├── team.py             # Team total / pace models
-│   │   ├── ensemble.py         # Ensemble combiner (blends XGBoost + LightGBM outputs)
-│   │   ├── lgbm.py             # LightGBM-specific trainer
-│   │   ├── quantile.py         # Quantile regression for prediction intervals
-│   │   ├── tuning.py           # Optuna-based hyperparameter search
-│   │   ├── validation.py       # Cross-validation and backtesting utilities
-│   │   └── registry.py         # MLflow model registry helpers (load_model, log_model)
-│   ├── predictions/
-│   │   ├── player.py           # Player prediction engine (features → model → distribution)
-│   │   ├── team.py             # Team prediction engine
-│   │   └── distributions.py    # Quantile outputs → calibrated O/U probability distributions
-│   ├── betting/
-│   │   └── over_under.py       # O/U probability + edge calculation vs. posted lines
-│   ├── fantasy/                # DraftKings/FanDuel/Yahoo scoring formulas
-│   └── monitoring/             # Prediction logging, accuracy tracking
-├── dashboard/                  # React + Recharts + Vite frontend
-│   ├── src/
-│   └── dist/                   # Built assets
-├── alembic/                    # Database migrations
-│   └── versions/
-├── scripts/                    # One-off ingestion and training scripts
-├── tests/                      # pytest test suite
-├── airflow/                    # Local DAG definitions (daily ingest, weekly retrain)
-├── docker-compose.yml          # Full local stack (PostgreSQL + Redis + API + Dashboard)
-├── Dockerfile                  # API service image
-├── Procfile                    # Railway process declarations
-├── railway.ingest.json         # Railway ingestion service config
-├── railway.predict.json        # Railway prediction service config
-└── pyproject.toml              # Package manifest (name: "chalk")
+tests/
+  test_api/                # route and schema tests
+  test_betting/            # prop edge tests
+  test_dags/               # Airflow DAG structure tests
+  test_fantasy/            # scoring tests
+  test_features/           # feature generation tests
+  test_ingestion/          # NBA, odds, injury, Railway ingestion tests
+  test_mlb/                # MLB schema/fetcher/backfill/daily ingest tests
+  test_models/             # trainers, tuning, validation, ensemble tests
+  test_monitoring/         # drift and alert tests
+
+scripts/                  # backfills, Railway jobs, training, evaluation, handoff helpers
+airflow/dags/             # local daily ingest, daily predict, monitoring DAGs
+alembic/versions/         # database migrations, including MLB tables
+docs/                     # roadmap, handoff, accuracy plan, solution logs, images
+models/                   # serialized model artifacts
+specs/                    # branch/feature implementation specs
+docker-compose.yml        # local full stack
+Dockerfile                # backend service image
+pyproject.toml            # package manifest, package name: chalk
 ```
 
-### API on Startup
-`chalk/api/main.py` uses a `@asynccontextmanager` lifespan function that pre-loads all four stat models (`pts`, `reb`, `ast`, `fg3m`) into the in-process model registry cache before the API begins serving traffic. This eliminates cold-start latency on the first prediction request.
+## API Surface
 
-### Feature Pipeline
-`chalk/features/pipeline.py` assembles a master scikit-learn `Pipeline` that chains all feature modules in sequence: rolling stats → opponent profile → situational context → roster availability → usage rates. The pipeline is fit once on training data and serialized with the model artifact in MLflow.
+The FastAPI app is created in `chalk/api/main.py`, with OpenAPI docs at `/docs`. Routes are versioned under `/v1` except the health route, which is included by its router configuration.
 
-### Model Registry
-`chalk/models/registry.py` wraps MLflow's model registry. `load_model(stat)` fetches the production-tagged model artifact for a given stat type. The lifespan hook calls this for all four stats at startup, storing them in a module-level dict so route handlers never hit MLflow at request time.
+Key routes:
 
----
+- `GET /v1/players/{player_id}/predict` - player statline prediction for a game.
+- `GET /v1/players/{player_id}/history` - recent player game logs.
+- `GET /v1/teams/{team_id}/predict` - team projection for a game.
+- `GET /v1/games/today` - today's slate, with tomorrow fallback after 11 PM ET.
+- `GET /v1/games/{game_id}/predict` - game-level prediction with roster fallback.
+- `DELETE /v1/games/{game_id}/cache` - token-protected game cache invalidation.
+- `GET /v1/players/{player_id}/props` - prop probabilities and edge against latest stored lines.
+- `GET /v1/players/{player_id}/fantasy` - player fantasy projection.
+- `GET /v1/games/{game_id}/fantasy` - game fantasy slate projection.
 
-## Setup & Install Steps
+On startup, the API attempts to warm model artifacts for `pts`, `reb`, `ast`, `fg3m`, `stl`, `blk`, and `to_committed` through `chalk.models.registry.load_model`. Startup continues if a model is unavailable, but the condition is logged.
 
-### Prerequisites
-- Python 3.11+, Docker + Docker Compose, Railway CLI (optional, for deployment)
+## Data Model
 
-### Local Development (Docker)
+NBA tables live in `chalk/db/models.py`:
 
-```bash
-git clone https://github.com/tomiwaaluko/thepaint.git
-cd thepaint
-cp .env.example .env
-# Fill in: DATABASE_URL, REDIS_URL, NBA_API_KEY, ODDS_API_KEY, MLFLOW_TRACKING_URI, ALLOWED_ORIGINS
-docker compose up
-# API: http://localhost:8000/docs
-# Dashboard: http://localhost:5173
-```
+- `teams`, `players`, `games`
+- `player_game_logs`, `team_game_logs`
+- `injuries`
+- `betting_lines`
+- `predictions`
 
-### Local Development (manual)
+Recent NBA-specific schema behavior includes:
+
+- `games` has a matchup uniqueness constraint on `(date, home_team_id, away_team_id)`.
+- `games.is_playoffs` tracks playoff status from NBA game IDs.
+- `betting_lines` uniqueness is scoped by game, player, market, and sportsbook so player props do not overwrite each other.
+- injury rows include Gemini/ESPN extraction fields such as description/source context.
+
+MLB tables live in `chalk/mlb/models.py` and share the same SQLAlchemy `Base`:
+
+- `mlb_teams`, `mlb_players`, `mlb_games`
+- `mlb_batter_game_logs`, `mlb_pitcher_game_logs`
+
+MLB schema decisions already implemented:
+
+- `game_pk` is the primary game identity because doubleheaders make date/team identity unsafe.
+- `game_number` participates in matchup uniqueness for doubleheaders.
+- batter and pitcher game logs are separate so two-way players can have one row in each table for the same game.
+- pitcher innings are stored as integer `outs_recorded`, not decimal innings.
+- `abstract_state` stores the canonical MLB finality signal.
+
+## Ingestion and Jobs
+
+NBA ingestion:
+
+- `chalk/ingestion/nba_fetcher.py` handles NBA API calls, backoff, caching, scoreboard fallback, player/team logs, playoff support, and idempotent upserts.
+- `chalk/ingestion/odds_fetcher.py` resolves and stores betting lines.
+- `chalk/ingestion/injury_fetcher.py` uses ESPN injury data and Gemini extraction, then matches to database players before upsert.
+- `scripts/railway_ingest.py` is the production-oriented ingest runner.
+
+MLB ingestion:
+
+- `chalk/mlb/fetcher.py` wraps MLB StatsAPI with async `httpx`, disk cache, retry/backoff, idempotent writes, and per-game failure isolation.
+- `chalk/mlb/validate.py` provides warn-style row-count validation.
+- `scripts/mlb_backfill.py` is a resumable historical backfill.
+- `scripts/mlb_ingest_daily.py` is cron-ready but intentionally separate from the NBA ingest runner.
+
+Training and evaluation:
+
+- `scripts/train_all.py` trains the NBA model set.
+- `scripts/train_ensemble.py` trains ensemble models.
+- `scripts/evaluate_baseline.py` records baseline MAE/RMSE/bias before retraining.
+- `scripts/validate_features.py` checks feature output behavior.
+
+## Feature and Modeling Pipeline
+
+`chalk/features/pipeline.py` builds player features from rolling history, opponent context, situational context, roster/injury availability, usage, and sparse Vegas-line context. The project guardrail is that prediction-time features must be gated by `as_of_date` and only use information available before the prediction point.
+
+Modeling modules include:
+
+- `base.py` for shared trainer behavior.
+- `player.py` and `team.py` for core stat models.
+- `lgbm.py` for LightGBM-specific training.
+- `quantile.py` and `predictions/distributions.py` for interval and distribution outputs.
+- `ensemble.py` for blended model outputs.
+- `tuning.py` for Optuna search.
+- `validation.py` for cross-validation/backtesting utilities.
+- `registry.py` for MLflow artifact loading/logging.
+
+The API and dashboard currently consume NBA predictions. MLB has data ingestion and persistence in place, but feature/model/API/dashboard work is still future scope.
+
+## Frontend
+
+The dashboard lives in `dashboard/` and is intentionally separate from the FastAPI app. It uses React, TypeScript, Vite, and Recharts.
+
+Current UI modules include:
+
+- landing/dashboard shell in `App.tsx` and `pages/LandingPage.tsx`
+- slate views and game detail cards
+- player prediction cards
+- stat distribution charts
+- props board
+- fantasy board
+- injury badge/status display
+- typed API client and shared Chalk types
+
+Production hosting keeps the dashboard separate from the backend API service.
+
+## Local Development
+
+### Backend
 
 ```bash
 pip install -e ".[dev]"
-# Start PostgreSQL + Redis locally, then:
-alembic upgrade head          # apply DB migrations
+copy .env.example .env
+alembic upgrade head
 uvicorn chalk.api.main:app --reload --port 8000
-# Dashboard:
-cd dashboard && npm install && npm run dev
 ```
 
-### Running Ingestion
+Open API docs at:
+
+```text
+http://localhost:8000/docs
+```
+
+### Frontend
 
 ```bash
-python -m chalk.ingestion.nba_fetcher     # ingest today's games + player logs
-python -m chalk.ingestion.odds_fetcher    # ingest current O/U lines
+cd dashboard
+npm install
+npm run dev
 ```
 
-### Training a Model
+### Full Stack
 
 ```bash
-python scripts/train_player_model.py --stat pts
-# Logs to MLflow; promotes best run to "production" in registry
+docker compose up
 ```
 
-### Running Tests
+## Common Commands
 
 ```bash
 pytest tests/ -v
-pytest tests/ --asyncio-mode=auto
+pytest tests/test_api/ -v
+pytest tests/test_ingestion/ -v
+pytest tests/test_features/ -v
+pytest tests/test_mlb/ -v
 ```
 
----
+```bash
+cd dashboard
+npm run lint
+npm run build
+```
 
-## Notable Implementation Decisions
+```bash
+python scripts/railway_ingest.py
+python scripts/railway_predict.py
+python scripts/mlb_ingest_daily.py
+python scripts/evaluate_baseline.py --season 2024-25 --stats pts reb ast fg3m
+```
 
-### Separate Railway services for ingestion and prediction
-`railway.ingest.json` and `railway.predict.json` define two separate Railway services running from the same repo. The ingest service runs on a cron schedule (daily game logs, odds refresh) and has no HTTP port. The predict service runs the FastAPI app. This separation means the CPU-intensive data pipeline never shares process resources with the low-latency prediction API.
+## Deployment
 
-### Per-stat models rather than a single multi-output model
-Each stat (pts, reb, ast, fg3m) has its own independently trained XGBoost/LightGBM model. A single multi-output model would be simpler but would share feature representations across stats that have very different predictors — assists are dominated by playmaker usage and lineup context, while 3PM is driven by shot selection and opponent perimeter defense. Independent models allow each to have its own hyperparameter search and feature subset.
+Production deploy target is Railway.
 
-### MAPIE for calibrated prediction intervals
-Rather than reporting just a point estimate, the prediction engine produces an O/U probability distribution. MAPIE wraps the trained gradient boosting model and calibrates prediction intervals using conformal prediction theory. This allows the `/props` endpoint to report not just "predicted points: 24" but "80% confidence interval: [21, 27], implied over probability at line 23.5: 62%."
+Relevant configs:
 
-### Optuna with SQLite persistence
-Hyperparameter tuning runs are stored in `optuna.db` (SQLite). This means tuning studies persist across sessions and can be resumed after interruption. In production, this would be migrated to a shared database, but for a solo project SQLite is sufficient and zero-ops.
+- `railway.ingest.json` - NBA ingestion service.
+- `railway.predict.json` - prediction/API service.
+- `railway.mlb_ingest.json` - MLB daily ingest service config.
+- `dashboard/railway.toml` - dashboard service config.
+- `Dockerfile` - backend image.
+- `Procfile` - process declaration compatibility.
 
-### polars alongside pandas
-`polars` is used specifically in the ingestion pipeline where large batches of game log rows need to be read and filtered quickly. `pandas` is used in the feature engineering and model training code where scikit-learn integration is needed (scikit-learn transformers don't accept polars DataFrames natively). The two coexist without conflict.
+The project currently uses separate services for user-facing prediction traffic and scheduled ingestion work so long-running data jobs do not share the API process.
 
-### Redis caching in `nba_fetcher.py`
-The NBA API has aggressive rate limits and slow responses. `nba_fetcher.py` wraps every API call with a Redis cache keyed by the API endpoint + parameters. Cache TTL is set per endpoint type: player logs cache for 1 hour (updated nightly), static player/team metadata caches for 24 hours. This dramatically reduces API call volume during feature pipeline runs.
+## Testing Status
 
-### Dashboard as a separate Vite app (not integrated into FastAPI)
-The React dashboard lives in `dashboard/` and is built separately into `dist/`. In production, Railway serves the static files via its static-file hosting rather than embedding them in the FastAPI app. This keeps the API container lightweight and lets the dashboard deploy independently.
+The test suite is broad and currently organized around:
+
+- API routes and schemas
+- betting/over-under logic
+- fantasy scoring
+- feature modules
+- NBA ingestion
+- MLB fetcher/schema/backfill/daily ingest behavior
+- model trainers, validation, tuning, and ensembles
+- monitoring/drift alerts
+- Airflow DAG structure
+
+Recent project notes report a full-suite baseline around the low 300s of passing tests after the MLB data-foundation slice, with one previously documented timezone-sensitive NBA slate test flake in a narrow post-midnight UTC window. Run the current suite locally before relying on that historical count.
+
+## Implementation Decisions
+
+### Separate prediction and ingestion services
+
+Railway runs prediction/API traffic separately from cron-style ingestion. This keeps CPU-heavy backfill or refresh jobs from affecting API latency.
+
+### Per-stat NBA models
+
+Chalk keeps stat-specific models rather than one broad multi-output model. PTS, REB, AST, 3PM, steals, blocks, and turnovers have different predictive signals, so separate models allow targeted feature importance, tuning, and validation.
+
+### `as_of_date` as a leakage boundary
+
+Feature generation is expected to use only rows available before the prediction date. This is especially important for rolling windows, injury status, Vegas lines, and future MLB features.
+
+### Additive MLB expansion
+
+MLB was added under `chalk/mlb/` instead of moving existing NBA code into a new namespace. That keeps the first slice low-risk: shared DB/config/exceptions, new sport-specific package, and no disruption to active NBA prediction routes.
+
+### Dashboard remains independent
+
+The React dashboard is deployed separately from FastAPI. The API stays focused on JSON serving and model inference; the frontend can build and deploy independently.
+
+## Resume Bullet Points
+
+- Built Chalk, a full-stack NBA prediction platform using FastAPI, PostgreSQL, Redis, XGBoost/LightGBM, MLflow, and a React/TypeScript dashboard to deliver player stat, game, prop-edge, and fantasy projections.
+- Engineered time-aware prediction features across rolling production, opponent matchup, situation, roster/injury context, usage, and Vegas lines, with an `as_of_date` guardrail to prevent data leakage.
+- Implemented production-oriented ingestion and deployment workflows with Railway cron services, local Airflow DAGs, idempotent database upserts, Redis caching, and a broad pytest suite spanning API, ingestion, features, models, monitoring, fantasy, betting, and MLB data foundations.
+- Added MLB expansion slice 1 with official StatsAPI ingestion, doubleheader-safe schema design, separate batter/pitcher logs for two-way players, resumable backfill, daily ingest runner, and validation coverage, ready for future MLB feature/model work.
