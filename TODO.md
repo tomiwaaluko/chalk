@@ -70,6 +70,30 @@ skill's bundled craft references and validated against rendered screenshots.
 
 ---
 
+## Dashboard hosting — Vercel config prepared (2026-12-19)
+
+Branch `chore/vercel-dashboard-config`. Config and docs only; nothing was
+deployed and nothing on Railway changed.
+
+- **What & why:** the dashboard is moving from the Railway `thepaint` service to
+  Vercel while the API, crons and Redis stay on Railway. Added
+  `dashboard/vercel.json` (Vite preset, `npm ci`, SPA rewrite that leaves
+  `/assets/*` alone) and a Vercel-only build check that fails when
+  `VITE_API_URL` is missing or malformed. Replaced the Vite template README
+  with real docs: env vars, deploy steps, the `ALLOWED_ORIGINS` change and what
+  removing `thepaint` involves.
+- **Files:** `dashboard/vercel.json`, `dashboard/scripts/check-api-url.mjs`,
+  `dashboard/README.md`.
+- **Status:** config ready, not deployed. No Vercel project exists for this repo.
+- **Deferred (user steps, see `dashboard/README.md`):** create the Vercel
+  project (root `dashboard`, production branch `railway`), set `VITE_API_URL`,
+  add the Vercel origin to `ALLOWED_ORIGINS` on `web`, then retire `thepaint`.
+- **Found along the way:** before PR #37 the board shows "No games scheduled"
+  when the API is unreachable, which looks like an empty slate. PR #37 replaces
+  that with an explicit error state.
+
+---
+
 ## Security Audit — CHA-8 Error-Response Hardening (2026-07-06, follow-up)
 
 Branch `claude/repo-security-audit-ljdr3d` (restarted from `railway` after
