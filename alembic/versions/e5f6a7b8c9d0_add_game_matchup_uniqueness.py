@@ -149,36 +149,47 @@ def upgrade() -> None:
         WHERE i.game_id = dm.duplicate_game_id
         """
     )
+    # Rank the canonical game's lines together with the duplicates' lines so the
+    # newest quote wins, whichever game_id it was stored under.
     op.execute(
         """
-        DELETE FROM betting_lines bl
-        USING duplicate_game_map dm
-        WHERE bl.game_id = dm.duplicate_game_id
-          AND EXISTS (
-              SELECT 1
-              FROM betting_lines canonical
-              WHERE canonical.game_id = dm.canonical_game_id
-                AND canonical.player_id IS NOT DISTINCT FROM bl.player_id
-                AND canonical.market = bl.market
-                AND canonical.sportsbook = bl.sportsbook
-          )
-        """
-    )
-    op.execute(
-        """
-        WITH ranked AS (
+        WITH mapped_lines AS (
             SELECT
                 bl.line_id,
-                row_number() OVER (
-                    PARTITION BY
-                        dm.canonical_game_id,
-                        bl.player_id,
-                        bl.market,
-                        bl.sportsbook
-                    ORDER BY bl.timestamp DESC, bl.line_id DESC
-                ) AS row_num
+                dm.canonical_game_id AS target_game_id,
+                bl.player_id,
+                bl.market,
+                bl.sportsbook,
+                bl.timestamp
             FROM betting_lines bl
             JOIN duplicate_game_map dm ON dm.duplicate_game_id = bl.game_id
+            UNION ALL
+            SELECT
+                bl.line_id,
+                bl.game_id AS target_game_id,
+                bl.player_id,
+                bl.market,
+                bl.sportsbook,
+                bl.timestamp
+            FROM betting_lines bl
+            WHERE EXISTS (
+                SELECT 1
+                FROM duplicate_game_map dm
+                WHERE dm.canonical_game_id = bl.game_id
+            )
+        ),
+        ranked AS (
+            SELECT
+                line_id,
+                row_number() OVER (
+                    PARTITION BY
+                        target_game_id,
+                        player_id,
+                        market,
+                        sportsbook
+                    ORDER BY timestamp DESC, line_id DESC
+                ) AS row_num
+            FROM mapped_lines
         )
         DELETE FROM betting_lines bl
         USING ranked r

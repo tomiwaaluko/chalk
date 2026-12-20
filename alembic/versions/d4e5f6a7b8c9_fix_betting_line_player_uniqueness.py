@@ -48,6 +48,26 @@ def downgrade() -> None:
         "betting_lines",
         type_="unique",
     )
+    # The old key has no player_id, so per-player rows that are valid after the
+    # upgrade collide on it. Keep the newest row per old key or the constraint
+    # below cannot be created. This is lossy: the old schema cannot hold them.
+    op.execute(
+        """
+        WITH ranked AS (
+            SELECT
+                line_id,
+                row_number() OVER (
+                    PARTITION BY game_id, market, sportsbook
+                    ORDER BY timestamp DESC, line_id DESC
+                ) AS row_num
+            FROM betting_lines
+        )
+        DELETE FROM betting_lines bl
+        USING ranked r
+        WHERE bl.line_id = r.line_id
+          AND r.row_num > 1
+        """
+    )
     op.create_unique_constraint(
         "uq_betting_game_market_book",
         "betting_lines",
