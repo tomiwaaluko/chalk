@@ -60,7 +60,7 @@ its error state, because every API call fails.
 
 1. Merge the PR that adds `vercel.json` into `railway`.
 2. In Vercel, switch to the team `tomiwaalukos-projects`, choose
-   **Add New > Project** and import `tomiwaaluko/thepaint`.
+   **Add New > Project** and import `tomiwaaluko/chalk`.
 3. Set **Root Directory** to `dashboard`. Leave the framework preset on Vite and
    leave the build, output and install overrides off.
 4. Add the environment variable `VITE_API_URL` =
