@@ -19,6 +19,10 @@ Safe to re-run: every write is INSERT ... ON CONFLICT, existing player rows are 
 and games are matched to stored rows by date and teams, so an existing NBA-ID game is
 reused and never duplicated under an ESPN ID. See chalk/ingestion/espn_backfill.py.
 
+If a run leaves a date incomplete (a failed fetch or write, a skipped game, an unresolved
+player) it exits 2 and remembers the earliest such date: the next run without --start
+resumes from there, not from the latest stored log.
+
 Exit code: 0 clean, 2 finished with problems listed in the report, 1 could not run.
 """
 import argparse
@@ -39,7 +43,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--start", type=date.fromisoformat,
-        help="first game date, YYYY-MM-DD (default: 3 days before the latest stored player log)",
+        help="first game date, YYYY-MM-DD (default: 3 days before the latest stored player log, "
+        "or the earliest date an earlier run left incomplete)",
     )
     parser.add_argument(
         "--end", type=date.fromisoformat,

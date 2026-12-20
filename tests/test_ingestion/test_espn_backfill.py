@@ -19,6 +19,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from chalk.config import settings
 from chalk.db.models import Base, Game, Player, PlayerGameLog, TeamGameLog
 from chalk.exceptions import IngestError
 from chalk.ingestion import espn_backfill
@@ -30,6 +31,7 @@ from chalk.ingestion.espn_backfill import (
     attach_boxscore,
     drop_double_booked,
     merge_scoreboard_games,
+    next_resume_date,
     parse_scoreboard,
     plan_games,
     redact,
@@ -46,6 +48,12 @@ FIXTURES = Path(__file__).parent.parent / "fixtures" / "espn"
 BOS, WSH, LAL, MIN, SAS, NYK = (
     1610612738, 1610612764, 1610612747, 1610612750, 1610612759, 1610612752,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cache_dir(monkeypatch, tmp_path):
+    """Keep the ESPN cache and the resume-state file out of the real .cache directory."""
+    monkeypatch.setattr(settings, "NBA_API_CACHE_DIR", tmp_path)
 
 
 def _fixture(name: str) -> dict:
@@ -372,6 +380,47 @@ class TestMergeScoreboardGames:
             assert games == {"7": played}
 
 
+class TestResumeState:
+    def test_round_trip_and_clear(self):
+        assert espn_backfill.read_resume_date("db-a") is None
+
+        assert espn_backfill.write_resume_date("db-a", date(2026, 6, 3)) is True
+        assert espn_backfill.write_resume_date("db-b", date(2026, 11, 1)) is True
+        assert espn_backfill.read_resume_date("db-a") == date(2026, 6, 3)
+        assert espn_backfill.read_resume_date("db-b") == date(2026, 11, 1)
+
+        assert espn_backfill.write_resume_date("db-a", None) is True
+        assert espn_backfill.read_resume_date("db-a") is None
+        assert espn_backfill.read_resume_date("db-b") == date(2026, 11, 1)
+
+    def test_corrupt_state_file_is_ignored(self, tmp_path):
+        (tmp_path / "espn_backfill_state.json").write_text("{not json", encoding="utf-8")
+        assert espn_backfill.read_resume_date("db-a") is None
+
+    def test_target_key_holds_no_credentials_and_separates_databases(self):
+        one = create_async_engine("postgresql+asyncpg://user:hunter2@db.example.com:5432/postgres")
+        two = create_async_engine("postgresql+asyncpg://other:hunter2@db.example.com:5432/postgres")
+
+        assert espn_backfill.target_key(one) != espn_backfill.target_key(two)
+        assert "hunter2" not in espn_backfill.target_key(one)
+        assert "user" not in espn_backfill.target_key(one)
+
+    @pytest.mark.parametrize(
+        ("prior", "start", "earliest", "expected"),
+        [
+            (None, date(2026, 5, 17), None, None),  # clean run, nothing recorded
+            (None, date(2026, 5, 17), date(2026, 6, 3), date(2026, 6, 3)),  # new hole
+            (date(2026, 6, 3), date(2026, 6, 3), None, None),  # the run reached back and fixed it
+            (date(2026, 6, 3), date(2026, 5, 17), date(2026, 11, 1), date(2026, 11, 1)),
+            (date(2026, 6, 3), date(2026, 12, 15), None, date(2026, 6, 3)),  # later run: hole stays
+            (date(2026, 6, 3), date(2026, 12, 15), date(2026, 12, 16), date(2026, 6, 3)),
+            (date(2026, 12, 20), date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 20)),
+        ],
+    )
+    def test_next_resume_date(self, prior, start, earliest, expected):
+        assert next_resume_date(prior, start, earliest) == expected
+
+
 class TestHelpers:
     def test_redact_strips_connection_strings(self):
         message = 'could not connect to "postgresql+asyncpg://user:secret@host:5432/db" (timeout)'
@@ -638,6 +687,52 @@ class TestBackfillAgainstPostgres:
         assert "could not be parsed" in report.skipped_plans[0].skip_reason
         assert report.has_issues
         assert (await _counts(pg_engine))["games"] == 0
+
+    async def test_default_start_does_not_advance_past_an_incomplete_date(
+        self, pg_engine, espn_from_fixtures, monkeypatch,
+    ):
+        """A failed date early in a long run must not be hidden by later successful dates."""
+        late_day = date(2026, 12, 30)
+        early = _fixture("scoreboard_20261216.json")
+        early["events"] = [e for e in early["events"] if e["id"] == "401910117"]
+        late = json.loads(json.dumps(early))
+        late["events"][0]["id"] = "401919999"
+        late["events"][0]["date"] = "2026-12-31T00:00Z"  # 2026-12-30 US Eastern
+        summary = _fixture("summary_401910117.json")
+        broken = {"early": True}
+
+        async def scoreboard(game_date, today):
+            return {DAY: early, late_day: late}.get(game_date, {"events": []})
+
+        async def flaky_summary(event_id):
+            if event_id == "401910117" and broken["early"]:
+                raise ConnectionError("ESPN timeout")
+            return summary
+
+        monkeypatch.setattr(espn_backfill, "fetch_scoreboard", scoreboard)
+        monkeypatch.setattr(espn_backfill, "fetch_summary", flaky_summary)
+
+        first = await run_backfill(
+            pg_engine, BackfillOptions(start=DAY, end=late_day, apply=True, seed_teams=True),
+        )
+        assert first.has_issues and list(first.failed_boxscores) == ["401910117"]
+        assert (await _counts(pg_engine))["games"] == 1  # only the later game was written
+        assert first.resume_from == DAY
+        assert "resumes from 2026-12-16" in render_report(first)
+
+        # Latest stored log is now 2026-12-30; minus 3 days of overlap would skip the 16th.
+        broken["early"] = False
+        dry = await run_backfill(pg_engine, BackfillOptions(end=late_day))
+        assert dry.start == DAY and dry.resumed_from == DAY
+        assert espn_backfill.read_resume_date(espn_backfill.target_key(pg_engine)) == DAY  # dry run keeps it
+
+        second = await run_backfill(pg_engine, BackfillOptions(end=late_day, apply=True))
+        assert second.start == DAY
+        assert not second.has_issues
+        assert second.applied.games_inserted == 1
+        assert (await _counts(pg_engine))["games"] == 2
+        assert second.resume_from is None
+        assert espn_backfill.read_resume_date(espn_backfill.target_key(pg_engine)) is None
 
     async def test_default_start_follows_latest_stored_log(self, pg_engine, espn_from_fixtures):
         with pytest.raises(IngestError, match="explicit start"):

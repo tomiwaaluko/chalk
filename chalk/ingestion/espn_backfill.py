@@ -16,10 +16,16 @@ Writes only fill gaps: existing player rows are left alone, existing team rows a
 rewritten when they hold 0 points (the signature of the old ESPN parser bug), and game rows
 keep their date and teams. ``overwrite=True`` replaces existing log rows with ESPN's numbers.
 Everything is an ``INSERT ... ON CONFLICT``, so a re-run converges on the same state.
+
+A run that leaves a date incomplete (a failed fetch or write, a skipped game, an unresolved
+player) records the earliest such date in a small state file next to the ESPN cache. The
+next run without an explicit start resumes from there, so later successful dates never hide
+an earlier hole.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -307,6 +313,57 @@ async def fetch_summary(event_id: str) -> dict:
     if _summary_is_final(payload):
         _write_cache(cache, payload)
     return payload
+
+
+# --------------------------------------------------------------------------- resume state
+
+
+def _state_file() -> Path:
+    return Path(settings.NBA_API_CACHE_DIR) / "espn_backfill_state.json"
+
+
+def target_key(engine: AsyncEngine) -> str:
+    """Stable, non-reversible key for the database a run targets (no credentials stored)."""
+    url = engine.url
+    raw = f"{url.host}|{url.port}|{url.database}|{url.username}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def read_resume_date(key: str) -> date | None:
+    """Earliest date an earlier run against this database left incomplete, if any."""
+    try:
+        return date.fromisoformat((_read_cache(_state_file()) or {})[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def write_resume_date(key: str, value: date | None) -> bool:
+    """Record (or, with None, clear) the resume date. False when the file cannot be written."""
+    path = _state_file()
+    state = _read_cache(path) or {}
+    if value is None:
+        if key not in state:
+            return True
+        del state[key]
+    else:
+        state[key] = value.isoformat()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except OSError as exc:
+        log.warning("espn_backfill_state_write_failed", path=str(path), error=str(exc))
+        return False
+    return True
+
+
+def next_resume_date(prior: date | None, start: date, earliest_incomplete: date | None) -> date | None:
+    """Resume date to record after a run over a range beginning at ``start``.
+
+    A run only clears an earlier hole when its range reached back to it.
+    """
+    if prior is not None and prior < start:
+        return min(prior, earliest_incomplete) if earliest_incomplete else prior
+    return earliest_incomplete
 
 
 # --------------------------------------------------------------------------- database side
@@ -964,6 +1021,10 @@ class BackfillReport:
     stale_players: list[tuple[int, str, date]] = field(default_factory=list)
     team_moves: int = 0
     double_booked: list[dict] = field(default_factory=list)
+    resumed_from: date | None = None  # default start pulled back to an earlier incomplete date
+    pending_resume: date | None = None  # incomplete date recorded by an earlier run
+    resume_from: date | None = None  # what the next run without a start will resume from
+    resume_saved: bool = True
     aborted: str | None = None
     boxscores_fetched: bool = True
 
@@ -983,6 +1044,33 @@ class BackfillReport:
             or self.unresolved or apply_failures or self.missing_team_ids or self.missing_constraints
             or self.double_booked
         )
+
+
+def incomplete_dates(report: BackfillReport) -> list[date]:
+    """Game dates in the run's range that did not end up fully written."""
+    dates: set[date] = set()
+    for day in report.failed_dates:
+        try:
+            failed = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if report.start <= failed <= report.end:  # context days are not ingested
+            dates.add(failed)
+    by_event = {plan.espn.event_id: plan for plan in report.plans}
+    for event_id in report.failed_boxscores:
+        if event_id in by_event:
+            dates.add(min(by_event[event_id].game_date, by_event[event_id].espn.game_date))
+    for plan in report.skipped_plans:
+        dates.add(min(plan.game_date, plan.espn.game_date))
+    for entry in report.unresolved:
+        dates.add(entry["game_date"])
+    if report.applied:
+        for key in report.applied.failed_dates:
+            try:
+                dates.add(date.fromisoformat(key))
+            except ValueError:  # the closing player-team sync: redo the whole range
+                dates.add(report.start)
+    return sorted(dates)
 
 
 def redact(message: str) -> str:
@@ -1098,6 +1186,9 @@ async def run_backfill(engine: AsyncEngine, options: BackfillOptions) -> Backfil
     today = datetime.now(US_EASTERN).date()
     end = options.end or today - timedelta(days=1)
 
+    state_key = target_key(engine)
+    pending = read_resume_date(state_key)
+    resumed_from = None
     conn = await open_read_only(engine)
     try:
         start = options.start
@@ -1106,6 +1197,10 @@ async def run_backfill(engine: AsyncEngine, options: BackfillOptions) -> Backfil
             if latest is None:
                 raise IngestError("No player logs stored yet: pass an explicit start date")
             start = latest - timedelta(days=options.overlap_days)
+            # The latest stored log says where the last run stopped, not that everything
+            # before it was written: go back to the earliest date left incomplete.
+            if pending is not None and pending < start:
+                start = resumed_from = pending
         if start > end:
             raise IngestError(f"Start {start} is after end {end}: nothing to backfill")
         seasons = seasons_in_range(start, end)
@@ -1118,6 +1213,7 @@ async def run_backfill(engine: AsyncEngine, options: BackfillOptions) -> Backfil
         mode="apply" if options.apply else "dry-run",
         start=start, end=end, seasons=seasons, before=before,
         boxscores_fetched=options.fetch_boxscores or options.apply,
+        resumed_from=resumed_from, pending_resume=pending, resume_from=pending,
     )
     _progress(f"ESPN scoreboards {start - timedelta(days=1)} .. {end + timedelta(days=1)}")
     espn_games = await _crawl_scoreboards(
@@ -1154,6 +1250,9 @@ async def run_backfill(engine: AsyncEngine, options: BackfillOptions) -> Backfil
         report.missing_team_ids = []
 
     report.applied = await apply_plans(engine, report.plans, state.resolver, options.overwrite)
+    earliest_incomplete = min(incomplete_dates(report), default=None)
+    report.resume_from = next_resume_date(pending, start, earliest_incomplete)
+    report.resume_saved = write_resume_date(state_key, report.resume_from)
     conn = await open_read_only(engine)
     try:
         report.after = await take_snapshot(conn, seasons, today)
@@ -1192,6 +1291,10 @@ def render_report(report: BackfillReport) -> str:
     add(f"range {report.start} .. {report.end}   seasons {', '.join(report.seasons)}")
     if report.mode == "dry-run":
         add("READ ONLY: nothing was written. Re-run with --apply to write.")
+    if report.resumed_from:
+        add(f"start pulled back to {report.resumed_from}: an earlier run left that date incomplete")
+    elif report.pending_resume and report.pending_resume < report.start:
+        add(f"note: {report.pending_resume} is still incomplete from an earlier run and is outside this range")
     if report.aborted:
         add(f"ABORTED before writing: {report.aborted}")
 
@@ -1289,6 +1392,11 @@ def render_report(report: BackfillReport) -> str:
         ))
     if not problems:
         add("  none")
+    if report.applied and report.resume_from:
+        if report.resume_saved:
+            add(f"  the next run without --start resumes from {report.resume_from}")
+        else:
+            add(f"  could not record the resume point: pass --start {report.resume_from} on the next run")
 
     notes = [(p, note) for p in usable for note in p.notes]
     if notes or report.stale_players:
@@ -1359,6 +1467,8 @@ def report_to_json(report: BackfillReport) -> dict:
         "stale_players": report.stale_players,
         "team_moves": report.team_moves,
         "double_booked": report.double_booked,
+        "resumed_from": report.resumed_from,
+        "resume_from": report.resume_from,
         "unresolved": report.unresolved,
         "applied": vars(report.applied) if report.applied else None,
         "games": [
