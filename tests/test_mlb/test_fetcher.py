@@ -116,6 +116,19 @@ class TestFetchJson:
             await _fetch_json("teams", {"sportId": 1})
         assert len(attempts) == 3
 
+    async def test_corrupt_cache_entry_is_refetched_and_repaired(self, cache_dir, monkeypatch):
+        cache_file = _cache_path("teams", {"sportId": 1})
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        # A write interrupted part-way through leaves truncated JSON behind.
+        cache_file.write_text('{"teams": [{"id": 1')
+
+        async def _ok(url, params):
+            return {"teams": [{"id": 1}]}
+
+        monkeypatch.setattr(fetcher, "_http_get_json", _ok)
+        assert await _fetch_json("teams", {"sportId": 1}) == {"teams": [{"id": 1}]}
+        assert json.loads(cache_file.read_text()) == {"teams": [{"id": 1}]}
+
     async def test_success_writes_cache(self, cache_dir, monkeypatch):
         async def _ok(url, params):
             return {"ok": True}

@@ -175,6 +175,10 @@ def _compute_fantasy_scores(predictions: list[StatPrediction]) -> FantasyScores:
     )
 
 
+def _normalize_injury_status(status: str | None) -> str:
+    return (status or "").strip().lower()
+
+
 async def _get_injury_context(
     session: AsyncSession,
     player_id: int,
@@ -195,9 +199,10 @@ async def _get_injury_context(
     )
     own_injury = result.scalar_one_or_none()
     player_status = "active"
-    if own_injury and own_injury.status in ("Out", "out"):
+    own_status = _normalize_injury_status(own_injury.status) if own_injury else ""
+    if own_status == "out":
         player_status = "out"
-    elif own_injury and own_injury.status in ("Questionable", "questionable", "Doubtful", "doubtful"):
+    elif own_status in ("questionable", "doubtful"):
         player_status = "questionable"
 
     # Find absent teammates
@@ -217,7 +222,7 @@ async def _get_injury_context(
     for injury, player in absent_rows:
         if player.player_id not in seen:
             seen.add(player.player_id)
-            if injury.status in ("Out", "out"):
+            if _normalize_injury_status(injury.status) == "out":
                 absent_names.append(player.name)
 
     # Simple opportunity adjustment: +5% per absent teammate (capped at +25%)

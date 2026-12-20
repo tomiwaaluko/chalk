@@ -78,8 +78,13 @@ async def _fetch_json(path: str, params: dict | None = None, use_cache: bool = T
     params = params or {}
     cache_file = _cache_path(path, params)
     if use_cache and cache_file.exists():
-        log.debug("mlb_cache_hit", path=path, params=params)
-        return json.loads(cache_file.read_text())
+        try:
+            data = json.loads(cache_file.read_text())
+        except (OSError, ValueError) as exc:
+            log.warning("mlb_cache_corrupt", path=path, params=params, error=str(exc))
+        else:
+            log.debug("mlb_cache_hit", path=path, params=params)
+            return data
 
     url = f"{MLB_API_BASE}/{path}"
     for attempt in range(MAX_RETRIES):

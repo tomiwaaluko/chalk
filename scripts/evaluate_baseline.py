@@ -47,15 +47,6 @@ def _load_best_available_model(stat: str):
     return load_model(stat)
 
 
-def _align_features(features: list[dict], expected_cols: list[str]) -> pd.DataFrame:
-    """Convert feature dictionaries into a model-aligned frame."""
-    df = pd.DataFrame(features)
-    aligned = pd.DataFrame(index=df.index)
-    for col in expected_cols:
-        aligned[col] = df[col] if col in df.columns else 0.0
-    return aligned.fillna(0.0)
-
-
 def _align_feature_frame(df: pd.DataFrame, expected_cols: list[str]) -> pd.DataFrame:
     """Align an existing feature frame to a saved model's columns."""
     aligned = pd.DataFrame(index=df.index)
@@ -69,10 +60,24 @@ def _score_stat(
     stat: str,
     X: pd.DataFrame,
     y: pd.Series | np.ndarray,
+    skipped_rows: int = 0,
 ) -> dict:
-    """Score one stat model against an aligned feature matrix."""
+    """Score one stat model against a feature matrix.
+
+    Model features absent from the matrix are scored as 0.0. They are logged
+    and returned as ``zero_filled_features`` so the metrics are never read as
+    if the model had seen its full inputs.
+    """
     model = _load_best_available_model(stat)
     expected_cols = model.feature_names or list(X.columns)
+    zero_filled = [col for col in expected_cols if col not in X.columns]
+    if zero_filled:
+        log.warning(
+            "baseline_features_zero_filled",
+            stat=stat,
+            count=len(zero_filled),
+            features=zero_filled,
+        )
     aligned = _align_feature_frame(X, expected_cols)
     y_arr = np.array(y, dtype=float)
     preds = model.predict(aligned)
@@ -85,6 +90,8 @@ def _score_stat(
         "rmse": float(np.sqrt(np.mean(errors**2))),
         "bias": float(np.mean(errors)),
         "model_type": type(model).__name__,
+        "zero_filled_features": zero_filled,
+        "skipped_rows": skipped_rows,
     }
 
 
@@ -339,6 +346,7 @@ async def evaluate_baseline(
 
         feature_rows = []
         target_rows = []
+        skipped_rows = 0
         for index, game_log in enumerate(logs, start=1):
             try:
                 features = await generate_features(
@@ -354,6 +362,7 @@ async def evaluate_baseline(
                     game_id=game_log.game_id,
                     error=str(exc),
                 )
+                skipped_rows += 1
                 continue
 
             feature_rows.append(features)
@@ -366,15 +375,19 @@ async def evaluate_baseline(
                 f"No features generated for season={season}; check feature errors above"
             )
 
+        if skipped_rows:
+            log.warning(
+                "baseline_feature_rows_skipped",
+                skipped=skipped_rows,
+                total=len(logs),
+                season=season,
+            )
+
+        X = pd.DataFrame(feature_rows).drop(columns=list(METADATA_COLS), errors="ignore")
         results = []
         for stat in stats:
-            model = _load_best_available_model(stat)
-            expected_cols = model.feature_names or [
-                col for col in feature_rows[0] if col not in METADATA_COLS
-            ]
-            X = _align_features(feature_rows, expected_cols)
             y = np.array([float(getattr(row, stat)) for row in target_rows])
-            results.append(_score_stat(season, stat, X, y))
+            results.append(_score_stat(season, stat, X, y, skipped_rows))
 
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
