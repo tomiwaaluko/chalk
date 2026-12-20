@@ -20,9 +20,10 @@ Done:
 - [x] `evaluate_baseline.py` reports zero-filled features and skipped rows
 - [x] Daily box-score fallback: ESPN runs for each game the CDN missed, not only when the CDN returned nothing
 - [x] ESPN daily ingest refreshes `players.team_id` of existing players from their latest stored game
+- [x] Injury ingest records a recovery (`Active` row) when a player drops off a non-empty ESPN feed, so the 7-day lookback stops counting him absent
 
 Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/predictions/player.py`,
-`chalk/mlb/fetcher.py`, `chalk/ingestion/nba_fetcher.py`, `chalk/ingestion/espn_backfill.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
+`chalk/mlb/fetcher.py`, `chalk/ingestion/nba_fetcher.py`, `chalk/ingestion/espn_backfill.py`, `chalk/ingestion/injury_fetcher.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
 three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
 
 Open:

@@ -32,6 +32,11 @@ log = structlog.get_logger()
 
 ESPN_INJURY_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
 INJURY_SOURCE = "ESPN/Gemini"
+RECOVERY_SOURCE = "ESPN/reconciled"
+RECOVERY_NOTE = "No longer listed on the ESPN injury report"
+# The window in which readers (roster features, predictions, get_player_status) carry a
+# player's last report forward.
+INJURY_LOOKBACK_DAYS = 7
 MISSING_GEMINI_KEY_MESSAGE = (
     "GEMINI_API_KEY not configured. Skipping injury ingestion.\n"
     "Set this in Railway environment variables and your local .env file.\n"
@@ -380,6 +385,55 @@ async def upsert_injuries(session: AsyncSession, rows: list[dict]) -> int:
     return result.rowcount or 0
 
 
+async def _recovered_player_rows(
+    session: AsyncSession,
+    report_date: date,
+    records: list[dict[str, str]],
+    reported_player_ids: set[int],
+) -> list[dict[str, Any]]:
+    """Build ``Active`` rows for players who have dropped off the ESPN injury feed.
+
+    ESPN lists only injured players, so a recovery arrives as an absence from the feed.
+    Readers carry a player's last report forward for ``INJURY_LOOKBACK_DAYS``; without a
+    row recording the recovery, his last ``Out`` would count as current for that long.
+
+    A player is recovered when his latest report in the window is not ``Active`` and
+    ``records`` (the raw feed) does not name him. Matching on the raw feed names, not on
+    the rows extracted from them, keeps a player injured when he is still listed but his
+    Gemini extraction or name match failed in this run.
+    """
+    listed_names = {_normalize_player_name(record["full_name"]) for record in records}
+    result = await session.execute(
+        select(Injury.player_id, Player.name, Injury.status)
+        .join(Player, Injury.player_id == Player.player_id)
+        .where(Injury.report_date <= report_date)
+        .where(Injury.report_date >= report_date - timedelta(days=INJURY_LOOKBACK_DAYS))
+        .order_by(Injury.player_id, Injury.report_date.desc())
+    )
+    rows: list[dict[str, Any]] = []
+    seen_player_ids: set[int] = set()
+    for player_id, name, status in result.all():
+        if player_id in seen_player_ids:
+            continue
+        seen_player_ids.add(player_id)
+        if (status or "").strip().lower() == "active":
+            continue
+        if player_id in reported_player_ids or _normalize_player_name(name) in listed_names:
+            continue
+        rows.append(
+            {
+                "player_id": player_id,
+                "report_date": report_date,
+                "status": "Active",
+                "injury_type": None,
+                "return_date": None,
+                "notes": RECOVERY_NOTE,
+                "source": RECOVERY_SOURCE,
+            }
+        )
+    return rows
+
+
 def _build_gemini_prompt(record: dict[str, str]) -> str:
     return (
         f"Player: {record['full_name']}\n"
@@ -408,7 +462,7 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
     """Fetch ESPN injuries, extract structured fields with Gemini, and upsert them."""
     if settings.gemini_api_key is None:
         log.info(MISSING_GEMINI_KEY_MESSAGE)
-        return {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0}
+        return {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
     if genai is None or types is None:
         raise IngestError("google-genai is not installed")
 
@@ -419,7 +473,7 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
     data = await _fetch_espn_injuries()
     records = _extract_espn_player_records(data)
     rows: list[dict[str, Any]] = []
-    summary = {"processed": len(records), "inserted": 0, "skipped": 0, "errors": 0}
+    summary = {"processed": len(records), "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
     report_date = date.today()
 
     for record in records:
@@ -456,6 +510,15 @@ async def fetch_and_store_injuries(db: AsyncSession) -> dict:
             )
 
     summary["inserted"] = await upsert_injuries(db, rows)
+    # An empty feed is more likely a bad response than a league with no injuries, so it
+    # clears nobody; the lookback window expires stale reports on its own.
+    if records:
+        recovered_rows = await _recovered_player_rows(
+            db, report_date, records, {row["player_id"] for row in rows}
+        )
+        if recovered_rows:
+            summary["recovered"] = await upsert_injuries(db, recovered_rows)
+            log.info("injury_recovered_players_reconciled", players=summary["recovered"])
     return summary
 
 
@@ -470,7 +533,7 @@ async def get_player_status(session: AsyncSession, player_id: int, game_date: da
     result = await session.execute(
         select(Injury.status)
         .where(Injury.player_id == player_id, Injury.report_date <= game_date)
-        .where(Injury.report_date >= game_date - timedelta(days=7))
+        .where(Injury.report_date >= game_date - timedelta(days=INJURY_LOOKBACK_DAYS))
         .order_by(Injury.report_date.desc())
         .limit(1)
     )

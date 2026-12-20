@@ -1,10 +1,13 @@
 """Tests for the ESPN/Gemini injury fetcher."""
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import select
 
-from chalk.db.models import Player, Team
+from chalk.db.models import Injury, Player, Team
+from chalk.exceptions import IngestError
+from chalk.features.roster import get_absent_players
 from chalk.ingestion import injury_fetcher
 from chalk.ingestion.injury_fetcher import (
     GEMINI_MODEL,
@@ -291,7 +294,7 @@ class TestFetchAndStoreInjuries:
         with patch("chalk.ingestion.injury_fetcher.log.info") as mock_log:
             summary = await fetch_and_store_injuries(mock_session)
 
-        assert summary == {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0}
+        assert summary == {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
         mock_log.assert_called_once_with(MISSING_GEMINI_KEY_MESSAGE)
         mock_session.execute.assert_not_called()
 
@@ -307,6 +310,7 @@ class TestFetchAndStoreInjuries:
             patch("chalk.ingestion.injury_fetcher._extract_with_gemini", new_callable=AsyncMock) as mock_extract,
             patch("chalk.ingestion.injury_fetcher._match_player_id_by_name", new_callable=AsyncMock, return_value=2544),
             patch("chalk.ingestion.injury_fetcher.upsert_injuries", new_callable=AsyncMock, return_value=1) as mock_upsert,
+            patch("chalk.ingestion.injury_fetcher._recovered_player_rows", new_callable=AsyncMock, return_value=[]),
             patch("chalk.ingestion.injury_fetcher.asyncio.sleep", new_callable=AsyncMock),
         ):
             mock_client = MagicMock()
@@ -322,7 +326,7 @@ class TestFetchAndStoreInjuries:
 
             summary = await fetch_and_store_injuries(mock_session)
 
-        assert summary == {"processed": 1, "inserted": 1, "skipped": 0, "errors": 0}
+        assert summary == {"processed": 1, "inserted": 1, "skipped": 0, "errors": 0, "recovered": 0}
         mock_genai.Client.assert_called_once_with(api_key="test-key")
         row = mock_upsert.call_args.args[1][0]
         assert row["player_id"] == 2544
@@ -340,13 +344,14 @@ class TestFetchAndStoreInjuries:
             patch("chalk.ingestion.injury_fetcher._fetch_espn_injuries", new_callable=AsyncMock, return_value=SAMPLE_ESPN_RESPONSE),
             patch("chalk.ingestion.injury_fetcher._extract_with_gemini", new_callable=AsyncMock, return_value=None),
             patch("chalk.ingestion.injury_fetcher.upsert_injuries", new_callable=AsyncMock, return_value=0),
+            patch("chalk.ingestion.injury_fetcher._recovered_player_rows", new_callable=AsyncMock, return_value=[]),
             patch("chalk.ingestion.injury_fetcher.asyncio.sleep", new_callable=AsyncMock),
         ):
             mock_genai.Client.return_value = MagicMock()
             mock_types.GenerateContentConfig.return_value = MagicMock()
             summary = await fetch_and_store_injuries(mock_session)
 
-        assert summary == {"processed": 1, "inserted": 0, "skipped": 1, "errors": 0}
+        assert summary == {"processed": 1, "inserted": 0, "skipped": 1, "errors": 0, "recovered": 0}
 
     @pytest.mark.asyncio
     async def test_ingest_wrapper_returns_inserted_count(self, monkeypatch):
@@ -357,3 +362,225 @@ class TestFetchAndStoreInjuries:
             return_value={"processed": 2, "inserted": 1, "skipped": 1, "errors": 0},
         ):
             assert await ingest_injuries(mock_session) == 1
+
+
+LAKERS_TEAM_ID = 1610612747
+
+
+def _espn_feed(*names: str) -> dict:
+    return {
+        "injuries": [
+            {
+                "team": {"displayName": "Los Angeles Lakers"},
+                "injuries": [
+                    {
+                        "athlete": {"displayName": name},
+                        "status": "Out",
+                        "details": {"detail": "Knee"},
+                    }
+                    for name in names
+                ],
+            }
+        ]
+    }
+
+
+def _gemini_out(name: str) -> dict:
+    return {
+        "player_name": name,
+        "status": "Out",
+        "injury_type": "knee",
+        "return_date": None,
+        "notes": "Knee",
+    }
+
+
+async def _seed_roster(session, players: dict[int, str]) -> None:
+    session.add(
+        Team(
+            team_id=LAKERS_TEAM_ID,
+            name="Lakers",
+            abbreviation="LAL",
+            conference="West",
+            division="Pacific",
+            city="Los Angeles",
+        )
+    )
+    for player_id, name in players.items():
+        session.add(
+            Player(
+                player_id=player_id,
+                name=name,
+                team_id=LAKERS_TEAM_ID,
+                position="F",
+                is_active=True,
+            )
+        )
+    await session.commit()
+
+
+async def _seed_report(session, player_id: int, days_ago: int, status: str = "Out") -> None:
+    session.add(
+        Injury(
+            player_id=player_id,
+            report_date=date.today() - timedelta(days=days_ago),
+            status=status,
+            source="ESPN/Gemini",
+        )
+    )
+    await session.commit()
+
+
+async def _refresh(session, feed, extract) -> dict:
+    """Run a refresh against the real session with ESPN and Gemini stubbed."""
+    fetch = feed if isinstance(feed, AsyncMock) else AsyncMock(return_value=feed)
+    with (
+        patch("chalk.ingestion.injury_fetcher.genai"),
+        patch("chalk.ingestion.injury_fetcher.types"),
+        patch("chalk.ingestion.injury_fetcher._fetch_espn_injuries", fetch),
+        patch("chalk.ingestion.injury_fetcher._extract_with_gemini", AsyncMock(side_effect=extract)),
+        patch("chalk.ingestion.injury_fetcher.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        return await fetch_and_store_injuries(session)
+
+
+async def _absent_ids(session) -> list[int]:
+    absent = await get_absent_players(session, LAKERS_TEAM_ID, date.today())
+    return sorted(player.player_id for player in absent)
+
+
+async def _extract_listed(client, record):
+    return _gemini_out(record["full_name"])
+
+
+class TestRecoveredPlayersAreReconciled:
+    """A player who leaves the ESPN feed has recovered; the 7-day lookback must not keep him out."""
+
+    @pytest.fixture(autouse=True)
+    def _gemini_key(self, monkeypatch):
+        monkeypatch.setattr(injury_fetcher.settings, "gemini_api_key", "test-key")
+
+    @pytest.mark.asyncio
+    async def test_player_missing_from_successful_feed_is_no_longer_absent(self, session):
+        await _seed_roster(session, {1: "Recovered Player", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=1)
+        await _seed_report(session, 2, days_ago=1)
+        assert await _absent_ids(session) == [1, 2]
+
+        summary = await _refresh(session, _espn_feed("Still Hurt"), _extract_listed)
+
+        assert await _absent_ids(session) == [2]
+        assert await get_player_status(session, 1, date.today()) == "Active"
+        assert summary["inserted"] == 1
+        assert summary["recovered"] == 1
+
+    @pytest.mark.asyncio
+    async def test_same_day_report_is_overwritten_when_player_leaves_feed(self, session):
+        await _seed_roster(session, {1: "Recovered Player", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=0)
+
+        await _refresh(session, _espn_feed("Still Hurt"), _extract_listed)
+
+        assert await _absent_ids(session) == [2]
+
+    @pytest.mark.asyncio
+    async def test_rerun_is_idempotent(self, session):
+        await _seed_roster(session, {1: "Recovered Player", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=2)
+
+        await _refresh(session, _espn_feed("Still Hurt"), _extract_listed)
+        second = await _refresh(session, _espn_feed("Still Hurt"), _extract_listed)
+
+        assert second["recovered"] == 0
+        rows = (await session.execute(select(Injury).where(Injury.player_id == 1))).scalars().all()
+        assert sorted(row.status for row in rows) == ["Active", "Out"]
+
+    @pytest.mark.asyncio
+    async def test_report_older_than_the_lookback_is_left_alone(self, session):
+        await _seed_roster(session, {1: "Long Gone", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=8)
+
+        summary = await _refresh(session, _espn_feed("Still Hurt"), _extract_listed)
+
+        assert summary["recovered"] == 0
+
+    @pytest.mark.asyncio
+    async def test_listed_player_whose_extraction_failed_stays_absent(self, session):
+        await _seed_roster(session, {1: "Jaren Jackson Jr.", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=1)
+
+        async def extract(client, record):
+            if record["full_name"] == "Still Hurt":
+                return _gemini_out("Still Hurt")
+            return None
+
+        # ESPN spells the name without the suffix punctuation; he is still on the feed.
+        summary = await _refresh(session, _espn_feed("Jaren Jackson Jr", "Still Hurt"), extract)
+
+        assert await _absent_ids(session) == [1, 2]
+        assert summary["recovered"] == 0
+
+    @pytest.mark.asyncio
+    async def test_listed_player_whose_extraction_raised_stays_absent(self, session):
+        await _seed_roster(session, {1: "Flaky Extraction", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=1)
+
+        async def extract(client, record):
+            if record["full_name"] == "Still Hurt":
+                return _gemini_out("Still Hurt")
+            raise RuntimeError("gemini unavailable")
+
+        summary = await _refresh(session, _espn_feed("Flaky Extraction", "Still Hurt"), extract)
+
+        assert await _absent_ids(session) == [1, 2]
+        assert summary["errors"] == 1
+        assert summary["recovered"] == 0
+
+    @pytest.mark.asyncio
+    async def test_listed_player_who_failed_name_matching_stays_absent(self, session):
+        await _seed_roster(session, {1: "Nicolas Claxton", 2: "Still Hurt"})
+        await _seed_report(session, 1, days_ago=1)
+
+        async def extract(client, record):
+            if record["full_name"] == "Still Hurt":
+                return _gemini_out("Still Hurt")
+            return _gemini_out("N. Claxton")
+
+        summary = await _refresh(session, _espn_feed("Nicolas Claxton", "Still Hurt"), extract)
+
+        assert await _absent_ids(session) == [1, 2]
+        assert summary["skipped"] == 1
+        assert summary["recovered"] == 0
+
+    @pytest.mark.asyncio
+    async def test_empty_feed_leaves_prior_reports_in_place(self, session):
+        await _seed_roster(session, {1: "Still Out"})
+        await _seed_report(session, 1, days_ago=1)
+
+        summary = await _refresh(session, {"injuries": []}, _extract_listed)
+
+        assert await _absent_ids(session) == [1]
+        assert summary["recovered"] == 0
+        assert await get_player_status(session, 1, date.today()) == "Out"
+
+    @pytest.mark.asyncio
+    async def test_failed_fetch_leaves_prior_reports_in_place(self, session):
+        await _seed_roster(session, {1: "Still Out"})
+        await _seed_report(session, 1, days_ago=1)
+
+        failing_fetch = AsyncMock(side_effect=IngestError("ESPN down"))
+        with pytest.raises(IngestError):
+            await _refresh(session, failing_fetch, _extract_listed)
+
+        assert await _absent_ids(session) == [1]
+
+    @pytest.mark.asyncio
+    async def test_skipped_gemini_extraction_leaves_prior_reports_in_place(self, session, monkeypatch):
+        monkeypatch.setattr(injury_fetcher.settings, "gemini_api_key", None)
+        await _seed_roster(session, {1: "Still Out"})
+        await _seed_report(session, 1, days_ago=1)
+
+        summary = await _refresh(session, _espn_feed("Someone Else"), _extract_listed)
+
+        assert await _absent_ids(session) == [1]
+        assert summary == {"processed": 0, "inserted": 0, "skipped": 0, "errors": 0, "recovered": 0}
