@@ -233,7 +233,29 @@ class TestResolvePlayerId:
 
         with patch("chalk.ingestion.injury_fetcher._get_static_player_lookup", return_value={}):
             player_id = await resolve_player_id(mock_session, "LJ Cryer")
-            assert player_id == 1641940
+            # NBA person ID per nba.com/player/1643018 (the map used to carry a wrong ID).
+            assert player_id == 1643018
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("display_name", "expected_id"),
+        [
+            ("AJ Dybantsa", 1643407),
+            ("Cameron Boozer", 1643409),
+            ("Chris Cenac Jr.", 1643416),  # suffix stripped on both sides
+            ("Karim Lopez", 1643510),  # stored as "Karim López"
+        ],
+    )
+    async def test_resolves_2026_rookies_missing_from_pinned_nba_api(self, display_name, expected_id):
+        mock_session = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        # Real static lookup on purpose: the pinned nba_api must not know these players,
+        # otherwise the hardcoded entries are dead weight and can be dropped.
+        player_id = await resolve_player_id(mock_session, display_name)
+        assert player_id == expected_id
 
 
 class TestFilterValidPlayerIds:

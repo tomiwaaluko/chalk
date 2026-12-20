@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-19 — ESPN game-log backfill (catch-up after the ingest outage)
+
+### Done
+- New `scripts/backfill_espn_game_logs.py` + `chalk/ingestion/espn_backfill.py`: catches games, team logs and player logs up from ESPN's public API for a date range. Read-only dry run by default; `--apply` writes. Built because stats.nba.com and cdn.nba.com both refuse connections from the dev machine, and the Railway crons stay off.
+- Fixed the ESPN box-score parser (`_build_rows_from_espn_boxscore`): real payloads have no team `points` statistic and combine makes/attempts (`"fieldGoalsMade-fieldGoalsAttempted": "44-98"`), so the old code stored 0 points and a 0 three-point rate for every team row. Team points now come from the header score; rebound splits and total turnovers are parsed; `starter` comes from ESPN's flag; `--` minutes (a traded player still listed on his old team's sheet) are skipped.
+- New `EspnPlayerResolver`: ESPN names -> NBA person IDs via the `players` table on any team, then nba_api static data, then the hardcoded list. The old lookup required the stored team to match, which breaks after every trade.
+- `injury_fetcher._HARDCODED_PLAYERS`: 102 players missing from the pinned nba_api 1.11.4 (2026 draft class, two-ways). LJ Cryer's ID corrected from 1641940 to 1643018.
+- `ingest_player_season` refuses to store `team_id` 0 and takes the team from the player's most recent game; `scripts/ingest_recent.py` derives the season from the date instead of a hardcoded `2025-26` and no longer swallows errors.
+- `_is_playoff_game_id` only trusts NBA-format IDs.
+
+### Metrics
+- Tests: 411 passed with `CHALK_TEST_POSTGRES_URL` set (402 + 9 skipped without); ruff clean.
+- Local Docker Postgres proof, 2026-05-17 .. 2026-12-18: 427 ESPN games, 0 unresolved players, 0 box scores where player points do not add up to team points. Against a production-like start (NBA-ID games, an ESPN-ID game with zero-point team rows, partial player logs, stale `players.team_id`): 421 games inserted, 6 reused, 9,353 player rows and 846 team rows inserted, 2 zero-point rows repaired, the 136 pre-existing player rows byte-identical afterwards. Second run: 0 writes.
+
+### Pending
+- **Production is not backfilled.** The Supabase project is paused and unreachable; nothing was written to it. After the restore: dry run, then `--apply` (commands in TODO.md).
+- New games are stored under ESPN event IDs (NBA IDs cannot be fetched from here). `_canonicalize_game_rows` already maps a later NBA-ID ingest onto those rows by date and teams.
+- `pace`, `off_rtg`, `def_rtg`, `ts_pct` stay 0.0 on ESPN rows, as they do on nba_api rows.
+- The NBA Cup championship game is skipped (not a regular-season game in NBA records).
+
+### Next
+- Restore Supabase, run the dry run, review the report, run `--apply`.
+
 ## 2026-07-06 (later) — CHA-8: API error-response hardening
 
 ### Done
