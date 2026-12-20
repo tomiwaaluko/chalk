@@ -88,7 +88,7 @@ nvidia-nccl-cu12==2.32.7 ; sys_platform == 'linux'
     # via xgboost
 opentelemetry-api==1.46.2
     # via fastapi
-pandas==2.3.3 ; python_full_version < '3.15'
+pandas==3.1.2 ; python_full_version < '3.15'
     # via
     #   chalk (pyproject.toml)
     #   nba-api
