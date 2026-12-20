@@ -406,19 +406,30 @@ class TestResumeState:
         assert "user" not in espn_backfill.target_key(one)
 
     @pytest.mark.parametrize(
-        ("prior", "start", "earliest", "expected"),
+        ("prior", "start", "end", "earliest", "expected"),
         [
-            (None, date(2026, 5, 17), None, None),  # clean run, nothing recorded
-            (None, date(2026, 5, 17), date(2026, 6, 3), date(2026, 6, 3)),  # new hole
-            (date(2026, 6, 3), date(2026, 6, 3), None, None),  # the run reached back and fixed it
-            (date(2026, 6, 3), date(2026, 5, 17), date(2026, 11, 1), date(2026, 11, 1)),
-            (date(2026, 6, 3), date(2026, 12, 15), None, date(2026, 6, 3)),  # later run: hole stays
-            (date(2026, 6, 3), date(2026, 12, 15), date(2026, 12, 16), date(2026, 6, 3)),
-            (date(2026, 12, 20), date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 20)),
+            (None, date(2026, 5, 17), date(2026, 6, 1), None, None),  # clean run, nothing recorded
+            (None, date(2026, 5, 17), date(2026, 6, 1), date(2026, 6, 3), date(2026, 6, 3)),  # new hole
+            (date(2026, 6, 3), date(2026, 6, 3), date(2026, 6, 3), None, None),  # range covered and fixed it
+            (date(2026, 6, 3), date(2026, 5, 17), date(2026, 12, 18), date(2026, 11, 1), date(2026, 11, 1)),
+            (date(2026, 6, 3), date(2026, 12, 15), date(2026, 12, 18), None, date(2026, 6, 3)),  # later run: hole stays
+            (date(2026, 6, 3), date(2026, 12, 15), date(2026, 12, 18), date(2026, 12, 16), date(2026, 6, 3)),
+            (date(2026, 12, 20), date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 22), date(2026, 12, 20)),
+            # Codex: a clean May 17–June 1 apply must not drop a pending November 1 hole.
+            (date(2026, 11, 1), date(2026, 5, 17), date(2026, 6, 1), None, date(2026, 11, 1)),
+            (date(2026, 11, 1), date(2026, 5, 17), date(2026, 6, 1), date(2026, 5, 20), date(2026, 5, 20)),
         ],
     )
-    def test_next_resume_date(self, prior, start, earliest, expected):
-        assert next_resume_date(prior, start, earliest) == expected
+    def test_next_resume_date(self, prior, start, end, earliest, expected):
+        assert next_resume_date(prior, start, end, earliest) == expected
+
+    def test_clean_range_before_pending_date_keeps_resume_state(self):
+        """A successful explicit backfill that never revisits November must keep that hole."""
+        espn_backfill.write_resume_date("db-a", date(2026, 11, 1))
+        resume = next_resume_date(date(2026, 11, 1), date(2026, 5, 17), date(2026, 6, 1), None)
+        assert resume == date(2026, 11, 1)
+        assert espn_backfill.write_resume_date("db-a", resume) is True
+        assert espn_backfill.read_resume_date("db-a") == date(2026, 11, 1)
 
 
 class TestHelpers:

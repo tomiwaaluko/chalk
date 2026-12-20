@@ -20,7 +20,7 @@ Everything is an ``INSERT ... ON CONFLICT``, so a re-run converges on the same s
 A run that leaves a date incomplete (a failed fetch or write, a skipped game, an unresolved
 player) records the earliest such date in a small state file next to the ESPN cache. The
 next run without an explicit start resumes from there, so later successful dates never hide
-an earlier hole.
+an earlier hole. A later run only clears that record when its range covered the pending date.
 """
 from __future__ import annotations
 
@@ -356,14 +356,18 @@ def write_resume_date(key: str, value: date | None) -> bool:
     return True
 
 
-def next_resume_date(prior: date | None, start: date, earliest_incomplete: date | None) -> date | None:
-    """Resume date to record after a run over a range beginning at ``start``.
+def next_resume_date(
+    prior: date | None, start: date, end: date, earliest_incomplete: date | None,
+) -> date | None:
+    """Resume date to record after a run over ``[start, end]``.
 
-    A run only clears an earlier hole when its range reached back to it.
+    A pending hole is cleared only when this run's range covered that date.
+    Dates before ``start`` or after ``end`` stay recorded.
     """
-    if prior is not None and prior < start:
-        return min(prior, earliest_incomplete) if earliest_incomplete else prior
-    return earliest_incomplete
+    candidates = [d for d in (earliest_incomplete,) if d is not None]
+    if prior is not None and (prior < start or prior > end):
+        candidates.append(prior)
+    return min(candidates) if candidates else None
 
 
 # --------------------------------------------------------------------------- database side
@@ -1251,7 +1255,7 @@ async def run_backfill(engine: AsyncEngine, options: BackfillOptions) -> Backfil
 
     report.applied = await apply_plans(engine, report.plans, state.resolver, options.overwrite)
     earliest_incomplete = min(incomplete_dates(report), default=None)
-    report.resume_from = next_resume_date(pending, start, earliest_incomplete)
+    report.resume_from = next_resume_date(pending, start, end, earliest_incomplete)
     report.resume_saved = write_resume_date(state_key, report.resume_from)
     conn = await open_read_only(engine)
     try:
@@ -1293,7 +1297,9 @@ def render_report(report: BackfillReport) -> str:
         add("READ ONLY: nothing was written. Re-run with --apply to write.")
     if report.resumed_from:
         add(f"start pulled back to {report.resumed_from}: an earlier run left that date incomplete")
-    elif report.pending_resume and report.pending_resume < report.start:
+    elif report.pending_resume and (
+        report.pending_resume < report.start or report.pending_resume > report.end
+    ):
         add(f"note: {report.pending_resume} is still incomplete from an earlier run and is outside this range")
     if report.aborted:
         add(f"ABORTED before writing: {report.aborted}")
