@@ -1,6 +1,6 @@
 ---
 description: End-to-end feature workflow — branch off railway, brainstorm, plan, work (TDD), review, ship (PR into railway), and optionally compound. Loops back on failure.
-argument-hint: "<short feature name>"   (optional; you'll be asked if omitted)
+argument-hint: "<short feature name>" # optional; you'll be asked if omitted
 ---
 
 # chalk-feature

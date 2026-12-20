@@ -1,6 +1,6 @@
 ---
 description: Build-system / dependency-tooling workflow — branch off railway, change build config, verify a clean build + green tests, ship (PR into railway). Loops back on failure.
-argument-hint: "<what build change>"   (optional)
+argument-hint: "<what build change>" # optional
 ---
 
 # chalk-build

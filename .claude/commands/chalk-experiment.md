@@ -1,6 +1,6 @@
 ---
 description: Exploratory experiment workflow — branch off railway, hypothesis, spike, evaluate, then decide to graduate/park/discard. Compound is mandatory. Loops back on failure.
-argument-hint: "<hypothesis or idea>"   (optional)
+argument-hint: "<hypothesis or idea>" # optional
 ---
 
 # chalk-experiment

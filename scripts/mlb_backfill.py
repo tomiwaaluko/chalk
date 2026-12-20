@@ -35,7 +35,7 @@ PROGRESS_FILE = Path(".cache/mlb_backfill_progress.json")
 PROGRESS_FLUSH_EVERY = 25  # games between progress-file rewrites
 
 # The MLB calendar (spring reporting through the World Series) fits inside
-# Feb 15 – Nov 30 (cushion for postseason slippage); schedule ingestion
+# Feb 15 - Nov 30 (cushion for postseason slippage); schedule ingestion
 # filters to regular season + postseason game types.
 SEASON_START = (2, 15)
 SEASON_END = (11, 30)

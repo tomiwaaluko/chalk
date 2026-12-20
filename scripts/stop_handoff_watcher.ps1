@@ -25,6 +25,6 @@ if ($null -eq $process) {
     exit 0
 }
 
-Stop-Process -Id ([int]$watcherPid)
+Stop-Process -Id ([int]$watcherPid) -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue
 Write-Host "Stopped handoff watcher process $watcherPid."

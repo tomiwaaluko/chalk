@@ -1,6 +1,6 @@
 ---
 description: CI/CD pipeline workflow — branch off railway, change pipeline config, verify the pipeline itself runs green, ship (PR into railway). Loops back on failure.
-argument-hint: "<what CI change>"   (optional)
+argument-hint: "<what CI change>" # optional
 ---
 
 # chalk-ci

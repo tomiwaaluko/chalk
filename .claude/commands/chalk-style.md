@@ -1,6 +1,6 @@
 ---
 description: Formatting / UI-styling workflow — branch off railway, apply style-only changes, verify lint + build with no behavior change, ship (PR into railway). Loops back on failure.
-argument-hint: "<what styling>"   (optional)
+argument-hint: "<what styling>" # optional
 ---
 
 # chalk-style

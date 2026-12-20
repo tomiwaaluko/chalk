@@ -1,6 +1,6 @@
 ---
 description: Documentation workflow — branch off railway, write/update docs, verify they build and links resolve, ship (PR into railway). Loops back on failure.
-argument-hint: "<what docs>"   (optional)
+argument-hint: "<what docs>" # optional
 ---
 
 # chalk-docs

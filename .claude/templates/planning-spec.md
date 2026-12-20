@@ -14,6 +14,7 @@
 ## Baseline
 - `pytest tests/ -v` result at branch start: PASS / FAIL (n passed, m failed)
 - Frontend (if touched) `npm run build` / `lint`: PASS / FAIL / N/A
+- Performance (perf work only): metric, how it was measured, baseline value, target
 
 ## Problem statement
 What hurts today, in one paragraph.

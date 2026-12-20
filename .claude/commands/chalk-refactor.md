@@ -1,6 +1,6 @@
 ---
 description: End-to-end refactor workflow — branch off railway, lock behavior with characterization tests, plan, refactor, review, ship (PR into railway), compound. Loops back on failure.
-argument-hint: "<what you're refactoring>"   (optional)
+argument-hint: "<what you're refactoring>" # optional
 ---
 
 # chalk-refactor

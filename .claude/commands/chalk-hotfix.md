@@ -1,6 +1,6 @@
 ---
 description: Fast-tracked urgent production fix — branch off railway, reproduce with a failing test, fix, focused review, expedited ship (PR into railway), compound. Loops back on failure.
-argument-hint: "<short incident description>"   (optional)
+argument-hint: "<short incident description>" # optional
 ---
 
 # chalk-hotfix

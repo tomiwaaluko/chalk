@@ -1,6 +1,6 @@
 ---
 description: End-to-end bug-fix workflow — branch off railway, reproduce with a failing test, plan, fix, review, ship (PR into railway), and optionally compound. Loops back on failure.
-argument-hint: "<short bug description or ticket key>"   (optional)
+argument-hint: "<short bug description or ticket key>" # optional
 ---
 
 # chalk-bugfix

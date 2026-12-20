@@ -94,7 +94,7 @@ game_id=0042500302 date=2026-05-21  status=final  player_logs=26
 **Implementation steps:**
 
 1. **Migration to merge existing duplicate records:**
-   Pick the canonical game row per `(date, home_team_id, away_team_id)` by highest player-log count, move non-conflicting child rows from duplicate IDs, delete duplicate child rows that already exist on the canonical game, delete duplicate games, and then create `uq_game_matchup`.
+   Pick the canonical game row per `(date, home_team_id, away_team_id)` deterministically: highest player-log count first, then an NBA-format ID (`00...`) over an ESPN ID, then the lowest `game_id`. The tie-breakers matter because some duplicate pairs have logs on both IDs. Then move non-conflicting child rows from duplicate IDs, delete duplicate child rows that already exist on the canonical game, delete duplicate games, and then create `uq_game_matchup`.
 
 2. **Prevent future duplicates:**
    Add a unique constraint on `(date, home_team_id, away_team_id)` to `games` table so the same physical game cannot be inserted twice regardless of ID format:
@@ -414,6 +414,7 @@ if game.is_playoffs:
 - Add `playoff_round` as a high-weight feature (round 1 vs Finals play very differently)
 - Use LightGBM only (better on smaller datasets than XGBoost)
 - Walk-forward CV: train on 2015-22 playoffs, validate on 2022-23, test on 2023-24
+- If the base model's prediction is used as a playoff-model feature, it must be leakage-free: for each training row, use a base model trained only on seasons before that row's season (or out-of-fold predictions from the walk-forward folds). Never feed in predictions from a base model that saw the row's own season.
 
 **Verification using Supabase MCP:**
 ```sql

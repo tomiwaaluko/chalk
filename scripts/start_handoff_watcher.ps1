@@ -15,6 +15,14 @@ if (-not (Test-Path -LiteralPath $stateDir)) {
     New-Item -ItemType Directory -Path $stateDir | Out-Null
 }
 
+if (Test-Path -LiteralPath $pidPath) {
+    $existingPid = (Get-Content -LiteralPath $pidPath -Raw -ErrorAction SilentlyContinue)
+    $existingPid = if ($existingPid) { $existingPid.Trim() } else { "" }
+    if ($existingPid -match '^\d+$' -and (Get-Process -Id ([int]$existingPid) -ErrorAction SilentlyContinue)) {
+        throw "Handoff watcher is already running with PID $existingPid. Run scripts\stop_handoff_watcher.ps1 first."
+    }
+}
+
 Set-Content -LiteralPath $pidPath -Value $PID -Encoding ascii
 
 try {

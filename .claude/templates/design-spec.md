@@ -26,6 +26,7 @@ Trace one record/request end to end: ingest → feature → model → prediction
 dashboard (as applicable).
 
 ## Key design decisions
+
 | Decision | Chosen | Rejected alternative | Why |
 |---|---|---|---|
 | | | | |

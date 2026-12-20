@@ -1,6 +1,6 @@
 ---
 description: End-to-end performance workflow — branch off railway, capture a baseline metric, plan, optimize, prove the win with no regression, review, ship (PR into railway), compound. Loops back on failure.
-argument-hint: "<what you're optimizing>"   (optional)
+argument-hint: "<what you're optimizing>" # optional
 ---
 
 # chalk-perf

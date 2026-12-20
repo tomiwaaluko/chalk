@@ -1,6 +1,6 @@
 ---
 description: Release workflow — branch off railway, prep the release (version + changelog), verify, then perform the deliberate railway→main promotion. The ONLY workflow that touches main. Loops back on failure.
-argument-hint: "<version, e.g. v1.2.0>"   (optional)
+argument-hint: "<version, e.g. v1.2.0>" # optional
 ---
 
 # chalk-release

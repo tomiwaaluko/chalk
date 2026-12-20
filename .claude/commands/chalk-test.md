@@ -1,6 +1,6 @@
 ---
 description: Test-only workflow — branch off railway, add/fix tests for existing code, verify they pass and actually assert, ship (PR into railway). Loops back on failure.
-argument-hint: "<what to test>"   (optional)
+argument-hint: "<what to test>" # optional
 ---
 
 # chalk-test

@@ -50,7 +50,7 @@ Notes:
 
 ## Two layers (like Windsurf's `workflows/` + `skills/`)
 
-```
+```text
 .claude/
 ├── commands/      ← WORKFLOWS you type: one per branch type (/chalk-feature, …)
 ├── skills/        ← PHASE building blocks the workflows invoke (chalk-brainstorm, …)
@@ -141,7 +141,7 @@ etc.). No specific server is assumed; this session always has the **GitHub MCP**
 
 ## Quick start
 
-```
+```text
 /chalk-feature "opponent-adjusted usage rate"
 /chalk-bugfix  "null usage rate for rookies"
 /chalk-hotfix  "prediction endpoint 500 on playoff game ids"

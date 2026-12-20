@@ -40,11 +40,11 @@ Never hit the real nba_api. Mock all external responses. No secrets in fixtures.
 `pytest tests/test_<area>/ -v` output at end of phase 3 — every new test failing for
 the intended (not-yet-implemented) reason:
 
-```
+```text
 <paste RED summary: N failed>
 ```
 
 ## GREEN target (filled in phase 4)
-```
+```text
 <paste GREEN summary: N passed; coverage %>
 ```

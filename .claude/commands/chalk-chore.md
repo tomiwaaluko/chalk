@@ -1,6 +1,6 @@
 ---
 description: Maintenance workflow (deps, config, cleanup) — branch off railway, make the change, verify nothing breaks, ship (PR into railway). Loops back on failure.
-argument-hint: "<what maintenance task>"   (optional)
+argument-hint: "<what maintenance task>" # optional
 ---
 
 # chalk-chore

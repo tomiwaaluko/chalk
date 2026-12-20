@@ -9,6 +9,24 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
+
+Done:
+- [x] `origin/main` merged into `railway`; `requirements.txt` conflict resolved by keeping the uv lockfile
+- [x] Odds API: retry with backoff, API key no longer in error text, live lines and point-less props skipped
+- [x] `upsert_games`: savepoint + one retry on a matchup race; status-less rows no longer reset `final` to `scheduled`
+- [x] Injury status casing, MLB corrupt-cache handling, odds step skipped without `ODDS_API_KEY`
+- [x] Migrations `d4e5f6a7b8c9` (downgrade) and `e5f6a7b8c9d0` (newest betting line wins) fixed and run on Postgres 16
+- [x] `evaluate_baseline.py` reports zero-filled features and skipped rows
+
+Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/predictions/player.py`,
+`chalk/mlb/fetcher.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
+three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
+
+Open:
+- [ ] Railway staging `web` fails to start until `ALLOWED_ORIGINS` no longer contains `*` (operator)
+- [ ] Production `web` needs the same variable set before it deploys this code
+
 ### Security hardening (2026-07-26, branch `chore/security`)
 
 Done:

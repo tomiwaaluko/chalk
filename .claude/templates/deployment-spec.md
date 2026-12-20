@@ -38,7 +38,7 @@ Files added/updated: `models/...`
 - Latency budget confirmed: p99 < 500ms.
 
 ## Rollback plan
-- Revert the merge on `railway`; run migration down-path; redeploy affected services.
+- Revert the merge on `railway` (and on `main` too if the change was already promoted there); run migration down-path; redeploy affected services.
 
 ## Pre-ship gate
 - [ ] `pytest tests/ -v` green
