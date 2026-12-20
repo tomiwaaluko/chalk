@@ -257,7 +257,7 @@ protobuf==6.33.6
     #   mlflow-skinny
     #   mlflow-tracing
     #   opentelemetry-proto
-pyarrow==24.0.0
+pyarrow==26.0.1
     # via mlflow
 pyasn1==0.6.5
     # via pyasn1-modules
