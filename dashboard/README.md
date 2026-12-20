@@ -82,7 +82,8 @@ its error state, because every API call fails.
    `/assets/does-not-exist.js` returns 404, and the browser's network tab shows
    `/v1/*` requests going to the Railway API without CORS errors.
 
-The same variable can be added from the CLI inside a linked checkout:
+The same variable can be added from the CLI inside a linked checkout (Vercel CLI
+64.6.0 or later):
 
 ```bash
 vercel env add VITE_API_URL --environment production,preview
@@ -90,8 +91,7 @@ vercel env add VITE_API_URL --environment production,preview
 
 Things to know:
 
-- The team is on the Hobby plan: 100 deployments a day, one build at a time,
-  non-commercial use only.
+- The team is on the Hobby plan: 100 deployments a day, one build at a time.
 - Every push to any branch builds a preview, including backend-only changes.
   Vercel's automatic skipping needs npm workspaces, which this repository does
   not use. To skip those builds, set **Ignored Build Step** in the project
