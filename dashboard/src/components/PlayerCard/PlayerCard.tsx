@@ -78,9 +78,15 @@ export function PlayerCard({ prediction }: PlayerCardProps) {
         )}
       </div>
 
-      <footer className="mt-auto flex items-center gap-5 border-t border-hairline px-4 py-2.5">
+      {/*
+        Two-column cards at the md breakpoint are only ~226px wide, which is
+        narrower than the label and three scores laid out on one line — the
+        Yahoo chip used to be clipped off the card edge. Both rows wrap, so
+        the scores reflow instead of spilling at any card width.
+      */}
+      <footer className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline px-4 py-2.5">
         <span className="label text-subtle">Fantasy</span>
-        <div className="flex flex-1 items-center justify-end gap-4">
+        <div className="flex flex-1 basis-40 flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <FantasyChip label="DK" value={fantasy_scores.draftkings} />
           <FantasyChip label="FD" value={fantasy_scores.fanduel} />
           <FantasyChip label="YH" value={fantasy_scores.yahoo} />
