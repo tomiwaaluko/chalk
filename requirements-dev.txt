@@ -227,7 +227,7 @@ packaging==26.4
     #   optuna
     #   pytest
     #   skops
-pandas==2.3.3 ; python_full_version < '3.15'
+pandas==3.1.2 ; python_full_version < '3.15'
     # via
     #   chalk (pyproject.toml)
     #   mlflow
