@@ -613,6 +613,19 @@ class TestBackfillAgainstPostgres:
         assert "no unique index" in report.aborted
         assert (await _counts(pg_engine))["games"] == 0
 
+    async def test_unparseable_boxscore_skips_the_game_not_the_run(
+        self, pg_engine, espn_from_fixtures, monkeypatch,
+    ):
+        async def broken_summary(event_id):
+            return {"boxscore": {"teams": "not-a-list", "players": []}}
+
+        monkeypatch.setattr(espn_backfill, "fetch_summary", broken_summary)
+        report = await run_backfill(pg_engine, _options(apply=True, seed_teams=True))
+
+        assert "could not be parsed" in report.skipped_plans[0].skip_reason
+        assert report.has_issues
+        assert (await _counts(pg_engine))["games"] == 0
+
     async def test_default_start_follows_latest_stored_log(self, pg_engine, espn_from_fixtures):
         with pytest.raises(IngestError, match="explicit start"):
             await run_backfill(pg_engine, BackfillOptions(end=DAY))

@@ -24,6 +24,7 @@ from chalk.exceptions import IngestError
 from chalk.ingestion.injury_fetcher import (
     _HARDCODED_PLAYER_ID_FALLBACKS,
     _HARDCODED_PLAYERS,
+    _SUFFIX_TOKENS,
     _normalize_player_name,
 )
 from chalk.ingestion.seed import team_id_from_abbr, upsert_games, upsert_player
@@ -345,19 +346,33 @@ def _team_id_from_any_abbr(abbr: str) -> int:
 ESPN_PLAYER_NAME_ALIASES: dict[str, str] = {}
 
 
+def _name_suffix(name: str) -> str:
+    """Generational suffix of a name ("jr", "iii"), or "" when it has none."""
+    ascii_name = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii")
+    tokens = "".join(c if c.isalnum() or c.isspace() else "" for c in ascii_name.lower()).split()
+    return next((token for token in reversed(tokens) if token in _SUFFIX_TOKENS), "")
+
+
+# Exact-name index of the hardcoded list (the shared fallback map is suffix-stripped).
+_HARDCODED_EXACT: dict[str, int] = {
+    _normalize_name(name): player_id for player_id, name in _HARDCODED_PLAYERS.items()
+}
+
+
 class EspnPlayerResolver:
     """Map ESPN box-score display names to NBA person IDs.
 
-    ESPN athlete IDs are not NBA person IDs, so players are matched by name. Lookup order:
+    ESPN athlete IDs are not NBA person IDs, so players are matched by name. Sources:
+    the ``players`` table on any team (rosters move, so the team only breaks ties), active
+    players in nba_api's static list, and the hardcoded list for players newer than the
+    pinned nba_api release.
 
-    1. the ``players`` table, on any team (rosters move, so the team only breaks ties);
-    2. active players in nba_api's static list;
-    3. the hardcoded fallback list for players newer than the pinned nba_api release;
-    4. inactive static players, exact name only (a returning veteran).
-
-    Each source is tried with the full name first and then with generational suffixes
-    stripped (``Jr.``, ``III``), except step 4: a suffix-stripped match against retired
-    players would map a son to his father.
+    1. The exact name is tried against every source first.
+    2. Only then is the name tried with generational suffixes stripped (``Jr.``, ``III``),
+       because ESPN and the NBA disagree on them for the same player. A stripped match is
+       never accepted for a player the static list marks inactive, or when both names
+       carry different suffixes: either would map a son onto his father.
+    3. Last, inactive static players by exact name (a returning veteran).
     """
 
     def __init__(
@@ -380,6 +395,7 @@ class EspnPlayerResolver:
         self._active_stripped: dict[str, list[int]] = defaultdict(list)
         self._inactive_exact: dict[str, list[int]] = defaultdict(list)
         self._active_ids: set[int] = set()
+        self._inactive_ids: set[int] = set()
         for player in nba_players_static.get_players():
             player_id, name = int(player["id"]), player["full_name"]
             if player.get("is_active"):
@@ -387,6 +403,7 @@ class EspnPlayerResolver:
                 self._active_exact[_normalize_name(name)].append(player_id)
                 self._active_stripped[_normalize_player_name(name)].append(player_id)
             else:
+                self._inactive_ids.add(player_id)
                 self._inactive_exact[_normalize_name(name)].append(player_id)
 
     def known_in_db(self, player_id: int) -> bool:
@@ -430,17 +447,38 @@ class EspnPlayerResolver:
         if not exact:
             return None
 
-        for index, key in ((self._db_exact, exact), (self._db_stripped, stripped)):
-            player_id = self._pick(index.get(key, []), team_id)
-            if player_id:
-                return player_id
-        for index, key in ((self._active_exact, exact), (self._active_stripped, stripped)):
-            candidates = index.get(key, [])
-            if len(candidates) == 1:
-                return candidates[0]
+        # 1. Exact name, every source, before any suffix is ignored.
+        player_id = self._pick(self._db_exact.get(exact, []), team_id)
+        if player_id:
+            return player_id
+        candidates = self._active_exact.get(exact, [])
+        if len(candidates) == 1:
+            return candidates[0]
+        if exact in _HARDCODED_EXACT:
+            return _HARDCODED_EXACT[exact]
+
+        # 2. Suffix-stripped, but never across generations.
+        suffix = _name_suffix(name)
+
+        def same_person(candidate: int) -> bool:
+            if candidate in self._inactive_ids:
+                return False
+            other = _name_suffix(self.display_name(candidate))
+            return not (suffix and other and suffix != other)
+
+        player_id = self._pick(
+            [c for c in self._db_stripped.get(stripped, []) if same_person(c)], team_id,
+        )
+        if player_id:
+            return player_id
+        candidates = [c for c in self._active_stripped.get(stripped, []) if same_person(c)]
+        if len(candidates) == 1:
+            return candidates[0]
         hardcoded = _HARDCODED_PLAYER_ID_FALLBACKS.get(stripped)
-        if hardcoded:
+        if hardcoded and same_person(hardcoded):
             return hardcoded
+
+        # 3. A returning veteran: inactive in the static list, exact name only.
         candidates = self._inactive_exact.get(exact, [])
         return candidates[0] if len(candidates) == 1 else None
 

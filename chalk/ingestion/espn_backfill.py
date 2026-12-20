@@ -1042,7 +1042,10 @@ async def _load_boxscores(
                 report.failed_boxscores[plan.espn.event_id] = redact(str(exc))[:200]
                 payload = None
         if payload is not None:
-            attach_boxscore(plan, payload, resolver)
+            try:
+                attach_boxscore(plan, payload, resolver)
+            except Exception as exc:  # an unexpected payload shape must not end the run
+                plan.skip_reason = f"box score could not be parsed ({type(exc).__name__}: {exc})"[:200]
         done += 1
         if done % 50 == 0 or done == len(todo):
             _progress(f"  box scores: {done}/{len(todo)}")

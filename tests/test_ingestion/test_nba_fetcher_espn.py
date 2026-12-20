@@ -203,6 +203,26 @@ class TestEspnPlayerResolver:
         """"Kenyon Martin Jr." must not fall through to the retired Kenyon Martin (ID 2030)."""
         assert EspnPlayerResolver().resolve("Kenyon Martin Jr.") is None
 
+    def test_exact_active_match_beats_suffix_stripped_db_match(self):
+        """DB holds the retired father only; the son's exact name must not collapse onto him."""
+        resolver = EspnPlayerResolver([(56, 1610612748, "Gary Payton")])
+        assert resolver.resolve("Gary Payton II", GSW) == 1627780
+
+    def test_stripped_match_never_lands_on_a_retired_namesake_in_the_db(self):
+        resolver = EspnPlayerResolver([(2030, 1610612743, "Kenyon Martin")])
+        assert resolver.resolve("Kenyon Martin Jr.", LAL) is None
+
+    def test_stripped_match_rejects_conflicting_suffixes(self):
+        resolver = EspnPlayerResolver([(999001, LAL, "Zz Namesake Jr.")])
+        assert resolver.resolve("Zz Namesake III", LAL) is None
+        assert resolver.resolve("Zz Namesake", LAL) == 999001  # one side without a suffix is fine
+        assert resolver.resolve("Zz Namesake Jr", LAL) == 999001
+
+    def test_suffix_only_difference_still_resolves_for_current_players(self):
+        """ESPN and the NBA disagree on suffixes for the same player all the time."""
+        resolver = EspnPlayerResolver([(999002, LAL, "Zz Tillman")])
+        assert resolver.resolve("Zz Tillman Sr.", GSW) == 999002
+
     def test_returning_veteran_resolves_by_exact_name(self):
         assert EspnPlayerResolver().resolve("Mo Bamba") == 1628964  # inactive in pinned nba_api
 
@@ -213,15 +233,15 @@ class TestEspnPlayerResolver:
         assert resolver.resolve("Zack Austin") == 1643113
 
     def test_same_name_in_db_is_split_by_team_then_by_recency(self):
-        players = [(1, LAL, "Zz Same Name"), (2, GSW, "Zz Same Name")]
-        assert EspnPlayerResolver(players).resolve("Zz Same Name", GSW) == 2
+        players = [(999001, LAL, "Zz Same Name"), (999002, GSW, "Zz Same Name")]
+        assert EspnPlayerResolver(players).resolve("Zz Same Name", GSW) == 999002
 
-        last_games = {1: date(2019, 4, 1), 2: date(2026, 5, 1)}
+        last_games = {999001: date(2019, 4, 1), 999002: date(2026, 5, 1)}
         resolver = EspnPlayerResolver(players, last_games)
-        assert resolver.resolve("Zz Same Name", BOS) == 2
+        assert resolver.resolve("Zz Same Name", BOS) == 999002
 
     def test_ambiguous_name_is_left_unresolved(self):
-        players = [(1, LAL, "Zz Same Name"), (2, GSW, "Zz Same Name")]
+        players = [(999001, LAL, "Zz Same Name"), (999002, GSW, "Zz Same Name")]
         assert EspnPlayerResolver(players).resolve("Zz Same Name", BOS) is None
 
     def test_unknown_and_empty_names(self):
