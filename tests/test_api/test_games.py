@@ -176,6 +176,8 @@ async def test_today_games_no_stale_fallback(mock_ingest):
             resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
         data = resp.json()
+        # The route's "today" is the US Eastern date; date.today() is the runner's (UTC in
+        # CI), which is a day ahead between midnight and 5 AM UTC.
         assert data["date"] == str(_today_et())
         assert data["games"] == []
     finally:

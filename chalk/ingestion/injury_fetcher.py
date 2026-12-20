@@ -51,10 +51,115 @@ GEMINI_MODEL = settings.GEMINI_MODEL
 
 _VALID_STATUSES = {"Active", "Questionable", "Doubtful", "Out"}
 _SUFFIX_TOKENS = {"jr", "sr", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
-_HARDCODED_PLAYER_ID_FALLBACKS = {
-    # Newly drafted players that can lag in nba_api's static player list.
-    "lj cryer": 1641940,
-    "adama bal": 1642380,
+# NBA person IDs missing from the pinned nba_api (1.11.4) static player list: the 2026 draft
+# class plus two-way / camp signings. Source: nba_api 1.12.0 static data. Add a line here when
+# a name hits `player_not_found` (injuries) or `espn_player_unmapped` (ESPN box scores) —
+# that avoids bumping the production nba_api pin just to pick up new players.
+_HARDCODED_PLAYERS: dict[int, str] = {
+    1631174: "Tyler Burton",
+    1631215: "Khalifa Diop",
+    1631351: "Lucas Williamson",
+    1631457: "Alex Morales",
+    1641751: "Arthur Kaluma",
+    1641759: "Dillon Mitchell",
+    1641761: "Grant Nelson",
+    1641807: "Norchad Omier",
+    1641844: "Tarik Biberović",
+    1641869: "Malachi Smith",
+    1642284: "Alex Karaban",
+    1642350: "Trevon Brazile",
+    1642362: "Payton Sandfort",
+    1642369: "Michael Ajayi",
+    1642380: "Adama Bal",
+    1642391: "Ugonna Onyenso",
+    1642394: "Baba Miller",
+    1642396: "Blake Hinson",
+    1642400: "Tristan Enaruna",
+    1642468: "Darius Brown II",
+    1642490: "Josh Oduro",
+    1642504: "Cormac Ryan",
+    1642865: "Yaxel Lendeborg",
+    1642881: "Bogoljub Marković",
+    1642882: "Julian Reese",
+    1642889: "Labaron Philon Jr.",
+    1642892: "Bennett Stirtz",
+    1642912: "Isaiah Evans",
+    1642923: "Otega Oweh",
+    1642927: "Nate Bittle",
+    1642933: "Keshon Gilbert",
+    1642942: "Jahmai Mashack",
+    1642951: "Sean Pedulla",
+    1642955: "Kadary Richmond",
+    1642967: "John Poulakidas",
+    1643016: "Bez Mbeng",
+    1643018: "LJ Cryer",
+    1643022: "Jaden Akins",
+    1643052: "Chaney Johnson",
+    1643060: "Hayden Gray",
+    1643133: "Lawson Lovering",
+    1643158: "Andersson Garcia",
+    1643253: "Toby Okani",
+    1643257: "Jayson Kent",
+    1643407: "AJ Dybantsa",
+    1643408: "Darryn Peterson",
+    1643409: "Cameron Boozer",
+    1643410: "Caleb Wilson",
+    1643411: "Darius Acuff Jr.",
+    1643412: "Kingston Flemings",
+    1643413: "Keaton Wagler",
+    1643414: "Mikel Brown Jr.",
+    1643415: "Brayden Burries",
+    1643416: "Chris Cenac Jr.",
+    1643417: "Nate Ament",
+    1643418: "Cameron Carr",
+    1643419: "Hannes Steinbach",
+    1643509: "Meleek Thomas",
+    1643510: "Karim López",
+    1643512: "Allen Graves",
+    1643515: "Christian Anderson",
+    1643516: "Morez Johnson Jr.",
+    1643517: "Dailyn Swain",
+    1643519: "Jayden Quaintance",
+    1643520: "Koa Peat",
+    1643530: "Aday Mara",
+    1643536: "Ebuka Okorie",
+    1643538: "Joshua Jefferson",
+    1643539: "Henri Veesaar",
+    1643542: "Tarris Reed Jr.",
+    1643544: "Zuby Ejiofor",
+    1643547: "Sergio de Larrea",
+    1643548: "Tyler Bilodeau",
+    1643551: "Ja'Kobi Gillespie",
+    1643552: "Braden Smith",
+    1643553: "Ryan Conwell",
+    1643555: "Jaron Pierre Jr.",
+    1643558: "Jaden Bradley",
+    1643567: "Emanuel Sharp",
+    1643568: "Nick Martinelli",
+    1643570: "Bruce Thornton",
+    1643573: "Kylan Boswell",
+    1643576: "Maliq Brown",
+    1643588: "Tobi Lawal",
+    1643589: "Tyler Nickel",
+    1643590: "Felix Okpara",
+    1643591: "Tobe Awaka",
+    1643593: "Izaiyah Nelson",
+    1643595: "Quadir Copeland",
+    1643621: "Tre Donaldson",
+    1643624: "Bryce Hopkins",
+    1643633: "Graham Ike",
+    1643637: "Jaylin Sellers",
+    1643640: "Ernest Udeh, Jr.",
+    1643717: "Josh Dix",
+    1643721: "Carson Cooper",
+    1643738: "Malik Dia",
+    1643758: "AK Okereke",
+    1643813: "Alpha Diallo",
+    # Not in nba_api 1.12.0 either: 2026-27 two-way signings seen in ESPN box scores.
+    # IDs taken from nba.com/player/<id>.
+    1642578: "John Ukomadu",
+    1643113: "Zack Austin",
+    1643265: "Jonas Aidoo",
 }
 
 
@@ -65,6 +170,12 @@ def _normalize_player_name(name: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]", "", name.lower())
     tokens = [token for token in cleaned.split() if token not in _SUFFIX_TOKENS]
     return " ".join(tokens)
+
+
+# Normalized name -> NBA person ID, consulted after the DB and nba_api static lookups miss.
+_HARDCODED_PLAYER_ID_FALLBACKS: dict[str, int] = {
+    _normalize_player_name(name): player_id for player_id, name in _HARDCODED_PLAYERS.items()
+}
 
 
 @lru_cache(maxsize=1)

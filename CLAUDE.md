@@ -193,6 +193,9 @@ This enables independent feature sets and easier debugging per stat.
 **`validate_row_counts` — warn, don't raise:**
 When yesterday's `player_game_logs` count is zero (e.g. stats ingestion was skipped or timed out), `validate_row_counts` emits a `validation_failed_no_player_logs` warning and sets `failed = True` rather than raising a `RuntimeError`. The cron still exits with code `1` after completion.
 
+**ESPN catch-up backfill (`scripts/backfill_espn_game_logs.py`):**
+When ingest has been off for a while, or stats.nba.com / cdn.nba.com are unreachable, this script fills games, team logs and player logs for a date range from ESPN. It is a read-only dry run unless `--apply` is passed. ESPN event IDs are not NBA game IDs, so games are matched to stored rows by date and teams and an existing game is reused under its stored ID, never duplicated. It only inserts missing rows (plus repairs zero-point team rows); `--overwrite` replaces existing ones. Players are matched by name through `EspnPlayerResolver`; add missing ones to `_HARDCODED_PLAYERS` in `injury_fetcher.py`.
+
 **Playoff mode (active ~April 19, 2026):**
 The system is now operating during the NBA Playoffs. Key differences from regular season:
 - Playoff game IDs use prefix `004` (regular season uses `002`). The helper `_is_playoff_game_id()` detects this from the third character of the game ID.

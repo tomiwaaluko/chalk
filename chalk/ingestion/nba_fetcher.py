@@ -6,6 +6,8 @@ import random
 import re
 import unicodedata
 import urllib.request
+from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -19,11 +21,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chalk.config import settings
 from chalk.db.models import Game, Player, PlayerGameLog, TeamGameLog
 from chalk.exceptions import IngestError
+from chalk.ingestion.injury_fetcher import (
+    _HARDCODED_PLAYER_ID_FALLBACKS,
+    _HARDCODED_PLAYERS,
+    _SUFFIX_TOKENS,
+    _normalize_player_name,
+)
 from chalk.ingestion.seed import team_id_from_abbr, upsert_games, upsert_player
 
-# Static ID→name lookup for all active + historical players (avoids DB name fallback to ID)
+# Static ID→name lookup for all active + historical players (avoids DB name fallback to ID).
+# Players newer than the pinned nba_api release come from the hardcoded fallback list.
 _PLAYER_ID_TO_NAME: dict[int, str] = {
-    p["id"]: p["full_name"] for p in nba_players_static.get_players()
+    **_HARDCODED_PLAYERS,
+    **{p["id"]: p["full_name"] for p in nba_players_static.get_players()},
 }
 
 log = structlog.get_logger()
@@ -179,9 +189,10 @@ def _is_playoff_game_id(game_id: str) -> bool:
     """Detect playoff game from NBA game ID prefix.
 
     NBA game IDs: ``00 2 SSNNNN`` = regular season, ``00 4 SSNNNN`` = playoffs.
-    The third character (index 2) is the season-type digit.
+    The third character (index 2) is the season-type digit. ESPN event IDs
+    (9 digits, e.g. ``401859967``) carry no season type and are never playoffs here.
     """
-    return len(game_id) >= 3 and game_id[2] == "4"
+    return _is_nba_game_id(game_id) and game_id[2] == "4"
 
 
 def _is_nba_game_id(game_id: str) -> bool:
@@ -370,12 +381,151 @@ def _team_id_from_any_abbr(abbr: str) -> int:
     return team_id_from_abbr(normalized)
 
 
-async def _player_lookup_by_name(session: AsyncSession) -> dict[tuple[int, str], int]:
+# ESPN display names that differ from the NBA's official name for the same player.
+# Key: ESPN name normalized with ``_normalize_player_name``; value: the NBA name.
+ESPN_PLAYER_NAME_ALIASES: dict[str, str] = {}
+
+
+def _name_suffix(name: str) -> str:
+    """Generational suffix of a name ("jr", "iii"), or "" when it has none."""
+    ascii_name = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii")
+    tokens = "".join(c if c.isalnum() or c.isspace() else "" for c in ascii_name.lower()).split()
+    return next((token for token in reversed(tokens) if token in _SUFFIX_TOKENS), "")
+
+
+# Exact-name index of the hardcoded list (the shared fallback map is suffix-stripped).
+_HARDCODED_EXACT: dict[str, int] = {
+    _normalize_name(name): player_id for player_id, name in _HARDCODED_PLAYERS.items()
+}
+
+
+class EspnPlayerResolver:
+    """Map ESPN box-score display names to NBA person IDs.
+
+    ESPN athlete IDs are not NBA person IDs, so players are matched by name. Sources:
+    the ``players`` table on any team (rosters move, so the team only breaks ties), active
+    players in nba_api's static list, and the hardcoded list for players newer than the
+    pinned nba_api release.
+
+    1. The exact name is tried against every source first.
+    2. Only then is the name tried with generational suffixes stripped (``Jr.``, ``III``),
+       because ESPN and the NBA disagree on them for the same player. A stripped match is
+       never accepted for a player the static list marks inactive, or when both names
+       carry different suffixes: either would map a son onto his father.
+    3. Last, inactive static players by exact name (a returning veteran).
+    """
+
+    def __init__(
+        self,
+        db_players: Iterable[tuple[int, int, str]] = (),
+        last_game_dates: dict[int, date] | None = None,
+    ) -> None:
+        self._db_team: dict[int, int] = {}
+        self._db_name: dict[int, str] = {}
+        self._db_exact: dict[str, list[int]] = defaultdict(list)
+        self._db_stripped: dict[str, list[int]] = defaultdict(list)
+        for player_id, team_id, name in db_players:
+            self._db_team[player_id] = team_id
+            self._db_name[player_id] = name
+            self._db_exact[_normalize_name(name)].append(player_id)
+            self._db_stripped[_normalize_player_name(name)].append(player_id)
+        self._last_game = last_game_dates or {}
+
+        self._active_exact: dict[str, list[int]] = defaultdict(list)
+        self._active_stripped: dict[str, list[int]] = defaultdict(list)
+        self._inactive_exact: dict[str, list[int]] = defaultdict(list)
+        self._active_ids: set[int] = set()
+        self._inactive_ids: set[int] = set()
+        for player in nba_players_static.get_players():
+            player_id, name = int(player["id"]), player["full_name"]
+            if player.get("is_active"):
+                self._active_ids.add(player_id)
+                self._active_exact[_normalize_name(name)].append(player_id)
+                self._active_stripped[_normalize_player_name(name)].append(player_id)
+            else:
+                self._inactive_ids.add(player_id)
+                self._inactive_exact[_normalize_name(name)].append(player_id)
+
+    def known_in_db(self, player_id: int) -> bool:
+        return player_id in self._db_team
+
+    def db_team_id(self, player_id: int) -> int | None:
+        return self._db_team.get(player_id)
+
+    def last_game_date(self, player_id: int) -> date | None:
+        return self._last_game.get(player_id)
+
+    def display_name(self, player_id: int, fallback: str = "") -> str:
+        """Best stored name for a player: DB, then NBA static/hardcoded, then the fallback."""
+        return (
+            self._db_name.get(player_id)
+            or _PLAYER_ID_TO_NAME.get(player_id)
+            or fallback
+            or str(player_id)
+        )
+
+    def _pick(self, candidates: list[int], team_id: int) -> int | None:
+        if not candidates:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+        on_team = [pid for pid in candidates if self._db_team.get(pid) == team_id]
+        if len(on_team) == 1:
+            return on_team[0]
+        pool = on_team or candidates
+        ranked = sorted(pool, key=lambda pid: self._last_game.get(pid, date.min), reverse=True)
+        if self._last_game.get(ranked[0], date.min) > self._last_game.get(ranked[1], date.min):
+            return ranked[0]
+        active = [pid for pid in pool if pid in self._active_ids]
+        return active[0] if len(active) == 1 else None
+
+    def resolve(self, name: str, team_id: int = 0) -> int | None:
+        """Return the NBA person ID for an ESPN display name, or None when unknown/ambiguous."""
+        name = ESPN_PLAYER_NAME_ALIASES.get(_normalize_player_name(name), name)
+        exact = _normalize_name(name)
+        stripped = _normalize_player_name(name)
+        if not exact:
+            return None
+
+        # 1. Exact name, every source, before any suffix is ignored.
+        player_id = self._pick(self._db_exact.get(exact, []), team_id)
+        if player_id:
+            return player_id
+        candidates = self._active_exact.get(exact, [])
+        if len(candidates) == 1:
+            return candidates[0]
+        if exact in _HARDCODED_EXACT:
+            return _HARDCODED_EXACT[exact]
+
+        # 2. Suffix-stripped, but never across generations.
+        suffix = _name_suffix(name)
+
+        def same_person(candidate: int) -> bool:
+            if candidate in self._inactive_ids:
+                return False
+            other = _name_suffix(self.display_name(candidate))
+            return not (suffix and other and suffix != other)
+
+        player_id = self._pick(
+            [c for c in self._db_stripped.get(stripped, []) if same_person(c)], team_id,
+        )
+        if player_id:
+            return player_id
+        candidates = [c for c in self._active_stripped.get(stripped, []) if same_person(c)]
+        if len(candidates) == 1:
+            return candidates[0]
+        hardcoded = _HARDCODED_PLAYER_ID_FALLBACKS.get(stripped)
+        if hardcoded and same_person(hardcoded):
+            return hardcoded
+
+        # 3. A returning veteran: inactive in the static list, exact name only.
+        candidates = self._inactive_exact.get(exact, [])
+        return candidates[0] if len(candidates) == 1 else None
+
+
+async def _load_espn_player_resolver(session: AsyncSession) -> EspnPlayerResolver:
     result = await session.execute(select(Player.player_id, Player.team_id, Player.name))
-    return {
-        (team_id, _normalize_name(name)): player_id
-        for player_id, team_id, name in result.all()
-    }
+    return EspnPlayerResolver(result.all())
 
 
 async def _fetch_espn_url(url: str) -> dict:
@@ -470,11 +620,29 @@ def _safe_int(value) -> int:
     return int(value)
 
 
+def _espn_int(value) -> int:
+    """Parse an ESPN display value ("28", "+12", "--", "") into an int, 0 when not numeric."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+def _espn_minutes(value) -> float | None:
+    """Minutes played, or None when ESPN shows a placeholder ("--", "") instead of a number."""
+    if value is None or not str(value).strip():
+        return None
+    try:
+        return _parse_minutes(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_made_attempted(value) -> tuple[int, int]:
     if not value:
         return 0, 0
     made, _, attempted = str(value).partition("-")
-    return _safe_int(made), _safe_int(attempted)
+    return _espn_int(made), _espn_int(attempted)
 
 
 def _safe_bool(value) -> bool:
@@ -605,32 +773,79 @@ def _espn_stats_map(entry: dict, keys: list[str]) -> dict[str, str]:
     return {key: stats[i] for i, key in enumerate(keys) if i < len(stats)}
 
 
+def _espn_competitor_scores(payload: dict) -> dict[str, int]:
+    """Final score per team abbreviation, from the summary header.
+
+    The boxscore team statistics carry no "points" entry, so the header competitor score is
+    the only direct source of team points.
+    """
+    scores: dict[str, int] = {}
+    for competition in (payload.get("header") or {}).get("competitions") or []:
+        for competitor in competition.get("competitors") or []:
+            abbr = (competitor.get("team") or {}).get("abbreviation", "")
+            score = competitor.get("score")
+            if not abbr or score in (None, ""):
+                continue
+            try:
+                scores[abbr] = int(score)
+            except (TypeError, ValueError):
+                continue
+    return scores
+
+
+def _espn_team_totals(team: dict) -> dict[str, int | None]:
+    """Team totals from an ESPN ``boxscore.teams[]`` entry.
+
+    Current payloads combine makes and attempts under one key
+    ("fieldGoalsMade-fieldGoalsAttempted": "44-98"); older ones used separate keys.
+    """
+    stats = {s.get("name"): s.get("displayValue") for s in team.get("statistics", [])}
+
+    def attempts(combined_key: str, attempted_key: str) -> int:
+        if combined_key in stats:
+            return _parse_made_attempted(stats[combined_key])[1]
+        return _espn_int(stats.get(attempted_key))
+
+    turnovers = stats.get("totalTurnovers")
+    if turnovers in (None, ""):
+        turnovers = stats.get("turnovers")
+    return {
+        "pts": _espn_int(stats["points"]) if stats.get("points") not in (None, "") else None,
+        "ast": _espn_int(stats.get("assists")),
+        "to_committed": _espn_int(turnovers),
+        "oreb": _espn_int(stats.get("offensiveRebounds")),
+        "dreb": _espn_int(stats.get("defensiveRebounds")),
+        "fga": attempts("fieldGoalsMade-fieldGoalsAttempted", "fieldGoalsAttempted"),
+        "fg3a": attempts(
+            "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+            "threePointFieldGoalsAttempted",
+        ),
+    }
+
+
 def _build_rows_from_espn_boxscore(
     payload: dict,
     game_id: str,
     game_date: date,
     season: str,
-    lookup: dict[tuple[int, str], int],
+    lookup: "EspnPlayerResolver | dict[tuple[int, str], int]",
+    unresolved: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict]]:
+    """Build TeamGameLog and PlayerGameLog rows from one ESPN summary payload.
+
+    ``lookup`` is an ``EspnPlayerResolver`` (or a legacy ``{(team_id, name): player_id}``
+    dict). Players who logged time but cannot be mapped to an NBA person ID are skipped and,
+    when ``unresolved`` is given, appended to it so the caller can report them.
+    """
     boxscore = payload.get("boxscore", {})
     team_rows: list[dict] = []
     player_rows: list[dict] = []
 
-    team_totals_by_abbr: dict[str, dict[str, int | float]] = {}
-    for team in boxscore.get("teams", []):
-        abbr = team.get("team", {}).get("abbreviation", "")
-        stats = {s.get("name"): s.get("displayValue") for s in team.get("statistics", [])}
-        fga = _safe_int(stats.get("fieldGoalsAttempted"))
-        fg3a = _safe_int(stats.get("threePointFieldGoalsAttempted"))
-        # ESPN summary does not expose rebound splits or true-shooting percentage.
-        # Use 0.0 for those columns rather than mislabeling total_reb as dreb or FG% as ts_pct.
-        team_totals_by_abbr[abbr] = {
-            "pts": _safe_int(stats.get("points")),
-            "ast": _safe_int(stats.get("assists")),
-            "to_committed": _safe_int(stats.get("turnovers")),
-            "fg3a_rate": (fg3a / fga) if fga else 0.0,
-            "ts_pct": 0.0,  # ESPN doesn't provide TS% — leave unset
-        }
+    scores = _espn_competitor_scores(payload)
+    team_totals_by_abbr = {
+        team.get("team", {}).get("abbreviation", ""): _espn_team_totals(team)
+        for team in boxscore.get("teams", [])
+    }
 
     for team_box in boxscore.get("players", []):
         team_info = team_box.get("team", {})
@@ -639,64 +854,107 @@ def _build_rows_from_espn_boxscore(
         if not team_id:
             continue
 
-        totals = team_totals_by_abbr.get(team_abbr, {})
-        team_rows.append({
-            "game_id": game_id,
-            "team_id": team_id,
-            "game_date": game_date,
-            "season": season,
-            "pts": _safe_int(totals.get("pts")),
-            "pace": 0.0,
-            "off_rtg": 0.0,
-            "def_rtg": 0.0,
-            "ts_pct": float(totals.get("ts_pct") or 0.0),
-            "ast": _safe_int(totals.get("ast")),
-            "to_committed": _safe_int(totals.get("to_committed")),
-            # ESPN summary does not split offensive/defensive rebounds — leave both zero.
-            "oreb": 0,
-            "dreb": 0,
-            "fg3a_rate": float(totals.get("fg3a_rate") or 0.0),
-        })
-
+        team_player_rows: list[dict] = []
+        group_points: int | None = None
         for group in team_box.get("statistics", []):
             keys = group.get("keys") or []
+            totals = group.get("totals") or []
+            if "points" in keys and keys.index("points") < len(totals):
+                group_points = (group_points or 0) + _espn_int(totals[keys.index("points")])
             athletes = group.get("athletes") or []
             for idx, entry in enumerate(athletes):
+                did_not_play = entry.get("didNotPlay")
+                stats = _espn_stats_map(entry, keys)
+                if did_not_play or not stats:
+                    continue
+                minutes = _espn_minutes(stats.get("minutes"))
+                # "--" minutes: on the sheet without entering the game. ESPN does this, with
+                # didNotPlay false, for a player traded that day - he is still listed for his
+                # old team while playing for the new one.
+                if minutes is None:
+                    continue
+                # ESPN rounds minutes, so a brief appearance shows "0". Trust didNotPlay when
+                # the payload has it; older payloads without the flag fall back to minutes.
+                if minutes <= 0 and did_not_play is None:
+                    continue
                 athlete = entry.get("athlete") or {}
                 name = athlete.get("displayName", "")
-                player_id = lookup.get((team_id, _normalize_name(name)))
+                if isinstance(lookup, dict):
+                    player_id = lookup.get((team_id, _normalize_name(name)))
+                else:
+                    player_id = lookup.resolve(name, team_id)
                 if not player_id:
-                    log.warning("espn_player_unmapped", name=name, team_id=team_id)
-                    continue
-                stats = _espn_stats_map(entry, keys)
-                minutes = _parse_minutes(stats.get("minutes"))
-                if minutes <= 0:
+                    log.warning("espn_player_unmapped", name=name, team_id=team_id, game_id=game_id)
+                    if unresolved is not None:
+                        unresolved.append({
+                            "name": name,
+                            "espn_athlete_id": str(athlete.get("id") or ""),
+                            "team_id": team_id,
+                            "game_id": game_id,
+                            "game_date": game_date,
+                            "minutes": minutes,
+                            "pts": _espn_int(stats.get("points")),
+                        })
                     continue
                 fgm, fga = _parse_made_attempted(stats.get("fieldGoalsMade-fieldGoalsAttempted"))
-                fg3m, fg3a = _parse_made_attempted(stats.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted"))
+                fg3m, fg3a = _parse_made_attempted(
+                    stats.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted")
+                )
                 ftm, fta = _parse_made_attempted(stats.get("freeThrowsMade-freeThrowsAttempted"))
-                player_rows.append({
+                starter = entry.get("starter")
+                team_player_rows.append({
                     "game_id": game_id,
                     "player_id": player_id,
                     "team_id": team_id,
                     "game_date": game_date,
                     "season": season,
                     "min_played": minutes,
-                    "pts": _safe_int(stats.get("points")),
-                    "reb": _safe_int(stats.get("rebounds")),
-                    "ast": _safe_int(stats.get("assists")),
-                    "stl": _safe_int(stats.get("steals")),
-                    "blk": _safe_int(stats.get("blocks")),
-                    "to_committed": _safe_int(stats.get("turnovers")),
+                    "pts": _espn_int(stats.get("points")),
+                    "reb": _espn_int(stats.get("rebounds")),
+                    "ast": _espn_int(stats.get("assists")),
+                    "stl": _espn_int(stats.get("steals")),
+                    "blk": _espn_int(stats.get("blocks")),
+                    "to_committed": _espn_int(stats.get("turnovers")),
                     "fg3m": fg3m,
                     "fg3a": fg3a,
                     "fgm": fgm,
                     "fga": fga,
                     "ftm": ftm,
                     "fta": fta,
-                    "plus_minus": _safe_int(stats.get("plusMinus")),
-                    "starter": idx < 5,
+                    "plus_minus": _espn_int(stats.get("plusMinus")),
+                    "starter": bool(starter) if starter is not None else idx < 5,
                 })
+
+        totals = team_totals_by_abbr.get(team_abbr, {})
+        # Team points: header score first; fall back to a "points" team statistic (older
+        # payloads) and then to the player-table totals row. Never default silently to 0
+        # when another source has the number.
+        pts = scores.get(team_abbr)
+        if pts is None:
+            pts = totals.get("pts")
+        if pts is None:
+            pts = group_points
+        fga = totals.get("fga") or 0
+        fg3a = totals.get("fg3a") or 0
+        team_rows.append({
+            "game_id": game_id,
+            "team_id": team_id,
+            "game_date": game_date,
+            "season": season,
+            "pts": pts or 0,
+            # Pace and ratings are not in the ESPN summary. They stay 0.0, the same value the
+            # nba_api LeagueGameLog path stores, so the column means one thing per table.
+            "pace": 0.0,
+            "off_rtg": 0.0,
+            "def_rtg": 0.0,
+            "ts_pct": 0.0,
+            "ast": totals.get("ast") or 0,
+            "to_committed": totals.get("to_committed") or 0,
+            "oreb": totals.get("oreb") or 0,
+            "dreb": totals.get("dreb") or 0,
+            "fg3a_rate": (fg3a / fga) if fga else 0.0,
+        })
+        player_rows.extend(team_player_rows)
 
     return team_rows, player_rows
 
@@ -707,7 +965,7 @@ async def ingest_game_boxscores_espn(session: AsyncSession, games) -> tuple[int,
     Uses ESPN event IDs for fetch; rows are stored under ``game.game_id`` (NBA ID when
     the matchup was reconciled on scoreboard ingest).
     """
-    lookup = await _player_lookup_by_name(session)
+    resolver = await _load_espn_player_resolver(session)
     team_rows: list[dict] = []
     player_rows: list[dict] = []
 
@@ -740,7 +998,7 @@ async def ingest_game_boxscores_espn(session: AsyncSession, games) -> tuple[int,
                 game.game_id,
                 game.date,
                 game.season,
-                lookup,
+                resolver,
             )
             team_rows.extend(game_team_rows)
             player_rows.extend(game_player_rows)
@@ -751,6 +1009,15 @@ async def ingest_game_boxscores_espn(session: AsyncSession, games) -> tuple[int,
                 espn_event_id=event_id,
                 error=str(exc),
             )
+
+    # Players resolved from static/hardcoded data may not have a players row yet (FK).
+    new_player_ids: set[int] = set()
+    for row in player_rows:
+        player_id = row["player_id"]
+        if resolver.known_in_db(player_id) or player_id in new_player_ids:
+            continue
+        new_player_ids.add(player_id)
+        await upsert_player(session, player_id, resolver.display_name(player_id), row["team_id"])
 
     team_count = await upsert_team_game_logs(session, team_rows)
     player_count = await upsert_player_game_logs(session, player_rows)
@@ -992,10 +1259,19 @@ async def ingest_player_season(
     if not entries:
         return 0
 
-    # Resolve team_id from matchup of first entry if not provided
-    first_matchup = entries[0].get("MATCHUP", "")
-    first_team_abbr, _, _ = _parse_matchup(first_matchup)
-    effective_team_id = team_id if team_id > 0 else team_id_from_abbr(first_team_abbr)
+    # Resolve team_id from the player's most recent game if not provided. Regular-season
+    # and playoff entries are concatenated, so "most recent" is by date, not list position.
+    effective_team_id = team_id if team_id > 0 else 0
+    if not effective_team_id:
+        latest = max(entries, key=lambda e: datetime.strptime(e["GAME_DATE"], "%b %d, %Y"))
+        latest_team_abbr, _, _ = _parse_matchup(latest.get("MATCHUP", ""))
+        effective_team_id = team_id_from_abbr(latest_team_abbr)
+    if not effective_team_id:
+        # 0 is the "unknown" sentinel, not a team. Writing it would break the players FK
+        # (or, without the FK, leave rows pointing at a team that does not exist).
+        raise IngestError(
+            f"Cannot resolve a team for player {player_id} in {season}; refusing to store team_id 0"
+        )
 
     # Upsert the player record (FK: players)
     # Prefer: explicitly passed name → static NBA lookup → numeric ID as last resort

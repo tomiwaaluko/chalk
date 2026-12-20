@@ -94,6 +94,41 @@ deployed and nothing on Railway changed.
 
 ---
 
+## ESPN Game-Log Backfill (2026-12-19)
+
+Branch `t3/backfill-game-log-stats` (PR into `railway`).
+
+- **What & why:** ingest has been off since about 2026-05-20 and the crons stay
+  off (cost). stats.nba.com and cdn.nba.com are unreachable from the dev
+  machine, so the catch-up uses ESPN's public API. The existing ESPN parser
+  wrote 0 points for every team row and could not resolve traded players or
+  2026 rookies, so it was fixed first.
+- **Files:** `chalk/ingestion/espn_backfill.py` (new),
+  `scripts/backfill_espn_game_logs.py` (new), `chalk/ingestion/nba_fetcher.py`,
+  `chalk/ingestion/injury_fetcher.py`, `scripts/ingest_recent.py`,
+  `tests/test_ingestion/test_espn_backfill.py` (new),
+  `tests/test_ingestion/test_nba_fetcher_espn.py` (new),
+  `tests/test_ingestion/test_injury_fetcher.py`, `tests/fixtures/espn/` (new).
+- **Status:** code done and proven on a local Docker Postgres. **Production
+  not touched** — the Supabase project is paused (DNS for the project no
+  longer resolves; pooler answers "tenant/user not found").
+- **To run after the Supabase restore** (local process, no Railway compute;
+  `<id>` is the Railway project ID of `chalk`, from `railway list --json`):
+  1. `railway run -p <id> --environment production --service web -- python -m scripts.backfill_espn_game_logs`
+     — read-only dry run. Start defaults to 3 days before the latest stored
+     player log; check the report's `plan`, `problems` and `worth a look`.
+  2. Same command with `--apply`. Re-running is safe.
+- **Deferred / discovered:**
+  - `_fetch_scoreboard_cdn` ignores its `game_date` argument (the CDN only
+    serves today's slate), so a CDN fallback for "yesterday" can store games
+    under the wrong date. The backfill detects such rows ("same teams already
+    stored one day off") and skips them instead of duplicating; the fallback
+    itself is unchanged.
+  - Team `pace` / `off_rtg` / `def_rtg` / `ts_pct` are 0.0 on every ingest
+    path, not only ESPN's.
+
+---
+
 ## Security Audit — CHA-8 Error-Response Hardening (2026-07-06, follow-up)
 
 Branch `claude/repo-security-audit-ljdr3d` (restarted from `railway` after
