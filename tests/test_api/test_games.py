@@ -1,5 +1,5 @@
 """Tests for the /v1/games/today endpoint."""
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 
 from chalk.api.dependencies import get_db, get_redis
 from chalk.api.main import app
+from chalk.api.routes.games import ET_TZ
 
 INGEST_PATCH = "chalk.api.routes.games.ingest_today_scoreboard"
 
@@ -164,7 +165,9 @@ async def test_today_games_no_stale_fallback(mock_ingest):
             resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["date"] == str(date.today())
+        # The route's "today" is the US Eastern date; date.today() is the runner's (UTC in
+        # CI), which is a day ahead between midnight and 5 AM UTC.
+        assert data["date"] == str(datetime.now(ET_TZ).date())
         assert data["games"] == []
     finally:
         app.dependency_overrides.clear()

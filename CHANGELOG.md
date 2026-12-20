@@ -9,9 +9,11 @@
 - `injury_fetcher._HARDCODED_PLAYERS`: 102 players missing from the pinned nba_api 1.11.4 (2026 draft class, two-ways). LJ Cryer's ID corrected from 1641940 to 1643018.
 - `ingest_player_season` refuses to store `team_id` 0 and takes the team from the player's most recent game; `scripts/ingest_recent.py` derives the season from the date instead of a hardcoded `2025-26` and no longer swallows errors.
 - `_is_playoff_game_id` only trusts NBA-format IDs.
+- Codex review: `EspnPlayerResolver` tries exact names against every source before ignoring suffixes, and never accepts a suffix-stripped match for a retired namesake (a son's stats could otherwise land on his father's ID).
+- `tests/test_api/test_games.py::test_today_games_no_stale_fallback` compared the route's US Eastern date with the runner's UTC date and failed in CI between midnight and 5 AM UTC; it now uses the route's timezone.
 
 ### Metrics
-- Tests: 411 passed with `CHALK_TEST_POSTGRES_URL` set (402 + 9 skipped without); ruff clean.
+- Tests: 416 passed with `CHALK_TEST_POSTGRES_URL` set (406 + 10 skipped without); ruff clean.
 - Local Docker Postgres proof, 2026-05-17 .. 2026-12-18: 427 ESPN games, 0 unresolved players, 0 box scores where player points do not add up to team points. Against a production-like start (NBA-ID games, an ESPN-ID game with zero-point team rows, partial player logs, stale `players.team_id`): 421 games inserted, 6 reused, 9,353 player rows and 846 team rows inserted, 2 zero-point rows repaired, the 136 pre-existing player rows byte-identical afterwards. Second run: 0 writes.
 
 ### Pending
