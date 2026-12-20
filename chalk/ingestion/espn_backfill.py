@@ -1003,6 +1003,18 @@ def _progress(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+def merge_scoreboard_games(games: dict[str, EspnGame], parsed: list[EspnGame]) -> None:
+    """Add one day's games to the crawl result, keyed by event ID.
+
+    A postponed game can show up twice - unfinished under its original date and final under
+    the date it was played. The finished copy wins whichever day is read first.
+    """
+    for game in parsed:
+        known = games.get(game.event_id)
+        if known is None or (game.completed and not known.completed):
+            games[game.event_id] = game
+
+
 async def _crawl_scoreboards(
     start: date, end: date, today: date, concurrency: int, report: BackfillReport,
 ) -> list[EspnGame]:
@@ -1019,8 +1031,7 @@ async def _crawl_scoreboards(
                 return
         parsed, skipped = parse_scoreboard(payload, day)
         report.skipped_events.update(skipped)
-        for game in parsed:
-            games[game.event_id] = game
+        merge_scoreboard_games(games, parsed)
 
     await asyncio.gather(*(one(day) for day in days))
     return list(games.values())

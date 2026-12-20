@@ -29,6 +29,7 @@ from chalk.ingestion.espn_backfill import (
     GamePlan,
     attach_boxscore,
     drop_double_booked,
+    merge_scoreboard_games,
     parse_scoreboard,
     plan_games,
     redact,
@@ -357,6 +358,18 @@ class TestDropDoubleBooked:
 
         assert drop_double_booked([plan], [stored]) == []
         assert len(plan.player_rows) == 2
+
+
+class TestMergeScoreboardGames:
+    def test_finished_copy_of_a_postponed_game_wins_in_either_order(self):
+        postponed = _espn_game(event_id="7", game_date=date(2026, 12, 10), completed=False)
+        played = _espn_game(event_id="7", game_date=date(2026, 12, 16), completed=True)
+
+        for first, second in ((postponed, played), (played, postponed)):
+            games: dict = {}
+            merge_scoreboard_games(games, [first])
+            merge_scoreboard_games(games, [second])
+            assert games == {"7": played}
 
 
 class TestHelpers:

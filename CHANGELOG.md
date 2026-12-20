@@ -13,7 +13,7 @@
 - `tests/test_api/test_games.py::test_today_games_no_stale_fallback` compared the route's US Eastern date with the runner's UTC date and failed in CI between midnight and 5 AM UTC; it now uses the route's timezone.
 
 ### Metrics
-- Tests: 416 passed with `CHALK_TEST_POSTGRES_URL` set (406 + 10 skipped without); ruff clean.
+- Tests: 417 passed with `CHALK_TEST_POSTGRES_URL` set (407 + 10 skipped without); ruff clean.
 - Local Docker Postgres proof, 2026-05-17 .. 2026-12-18: 427 ESPN games, 0 unresolved players, 0 box scores where player points do not add up to team points. Against a production-like start (NBA-ID games, an ESPN-ID game with zero-point team rows, partial player logs, stale `players.team_id`): 421 games inserted, 6 reused, 9,353 player rows and 846 team rows inserted, 2 zero-point rows repaired, the 136 pre-existing player rows byte-identical afterwards. Second run: 0 writes.
 
 ### Pending
