@@ -18,9 +18,11 @@ Done:
 - [x] Injury status casing, MLB corrupt-cache handling, odds step skipped without `ODDS_API_KEY`
 - [x] Migrations `d4e5f6a7b8c9` (downgrade) and `e5f6a7b8c9d0` (newest betting line wins) fixed and run on Postgres 16
 - [x] `evaluate_baseline.py` reports zero-filled features and skipped rows
+- [x] Daily box-score fallback: ESPN runs for each game the CDN missed, not only when the CDN returned nothing
+- [x] ESPN daily ingest refreshes `players.team_id` of existing players from their latest stored game
 
 Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/predictions/player.py`,
-`chalk/mlb/fetcher.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
+`chalk/mlb/fetcher.py`, `chalk/ingestion/nba_fetcher.py`, `chalk/ingestion/espn_backfill.py`, `scripts/railway_ingest.py`, `scripts/evaluate_baseline.py`, two migrations,
 three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
 
 Open:

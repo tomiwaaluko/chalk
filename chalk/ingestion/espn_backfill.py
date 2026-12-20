@@ -53,6 +53,7 @@ from chalk.ingestion.nba_fetcher import (
     _is_nba_game_id,
     _season_from_date,
     _team_id_from_any_abbr,
+    sync_player_teams_from_logs,
 )
 from chalk.ingestion.seed import seed_teams
 
@@ -952,43 +953,8 @@ async def sync_player_teams(engine: AsyncEngine, player_ids: list[int]) -> int:
     Derived from the logs, not from the order games were written in, so re-running any
     sub-range gives the same answer.
     """
-    updated = 0
     async with engine.begin() as conn:
-        for i in range(0, len(player_ids), BATCH_SIZE):
-            batch = player_ids[i : i + BATCH_SIZE]
-            latest = (await conn.execute(
-                select(PlayerGameLog.player_id, PlayerGameLog.team_id)
-                .where(PlayerGameLog.player_id.in_(batch))
-                .distinct(PlayerGameLog.player_id)
-                .order_by(
-                    PlayerGameLog.player_id,
-                    PlayerGameLog.game_date.desc(),
-                    PlayerGameLog.log_id.desc(),
-                )
-            )).all()
-            latest_team = dict(latest)
-            current = (await conn.execute(
-                select(Player.player_id, Player.name, Player.team_id, Player.position)
-                .where(Player.player_id.in_(batch))
-            )).all()
-            changed = [
-                {
-                    "player_id": player_id,
-                    "name": name,
-                    "team_id": latest_team[player_id],
-                    "position": position,
-                }
-                for player_id, name, team_id, position in current
-                if player_id in latest_team and latest_team[player_id] not in (0, team_id)
-            ]
-            if not changed:
-                continue
-            stmt = pg_insert(Player).values(changed)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["player_id"], set_={"team_id": stmt.excluded.team_id},
-            )
-            updated += (await conn.execute(stmt)).rowcount
-    return updated
+        return await sync_player_teams_from_logs(conn, player_ids)
 
 
 # --------------------------------------------------------------------------- orchestration

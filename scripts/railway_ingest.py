@@ -38,8 +38,7 @@ async def main_async() -> bool:
     from chalk.db.session import async_session_factory
     from chalk.ingestion.injury_fetcher import ingest_injuries
     from chalk.ingestion.nba_fetcher import (
-        ingest_game_boxscores_cdn,
-        ingest_game_boxscores_espn,
+        ingest_game_boxscores_with_fallback,
         ingest_player_season,
         ingest_team_season,
         ingest_today_scoreboard,
@@ -101,11 +100,9 @@ async def main_async() -> bool:
 
         # Ingest player game logs — use active roster for each team playing yesterday
         if team_stats_failed:
-            async with async_session_factory() as session:
-                team_rows, player_rows = await ingest_game_boxscores_cdn(session, games)
-            if not player_rows:
-                async with async_session_factory() as session:
-                    team_rows, player_rows = await ingest_game_boxscores_espn(session, games)
+            team_rows, player_rows = await ingest_game_boxscores_with_fallback(
+                async_session_factory, games
+            )
             if player_rows:
                 log.info(
                     "yesterday_stats_done",
@@ -162,17 +159,9 @@ async def main_async() -> bool:
                         fallback="nba_cdn_boxscore",
                         skipped_players=skipped,
                     )
-                    async with async_session_factory() as session:
-                        team_rows, fallback_player_rows = await ingest_game_boxscores_cdn(
-                            session,
-                            games,
-                        )
-                    if not fallback_player_rows:
-                        async with async_session_factory() as session:
-                            team_rows, fallback_player_rows = await ingest_game_boxscores_espn(
-                                session,
-                                games,
-                            )
+                    team_rows, fallback_player_rows = await ingest_game_boxscores_with_fallback(
+                        async_session_factory, games
+                    )
                     if fallback_player_rows:
                         player_count += fallback_player_rows
                         log.info(

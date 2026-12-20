@@ -14,7 +14,7 @@ from pathlib import Path
 import structlog
 from nba_api.stats.endpoints import leaguegamelog, playergamelog, scoreboardv2
 from nba_api.stats.static import players as nba_players_static
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -727,12 +727,26 @@ def _build_rows_from_live_boxscore(
     return team_rows, player_rows
 
 
-async def ingest_game_boxscores_cdn(session: AsyncSession, games) -> tuple[int, int]:
-    """Ingest team and player rows for specific games via NBA CDN boxscores."""
+async def ingest_game_boxscores_cdn(
+    session: AsyncSession,
+    games,
+    failed_games: list | None = None,
+) -> tuple[int, int]:
+    """Ingest team and player rows for specific games via NBA CDN boxscores.
+
+    Pass a list as ``failed_games`` to collect the games the CDN could not supply:
+    a fetch or parse error, a box score with no player rows, or an ESPN event ID
+    (the CDN only has feeds for NBA game IDs).
+    """
     team_rows: list[dict] = []
     player_rows: list[dict] = []
+    failed: list = failed_games if failed_games is not None else []
 
     for game in games:
+        if not _is_nba_game_id(game.game_id):
+            log.info("boxscore_cdn_skipped_non_nba_game", game_id=game.game_id)
+            failed.append(game)
+            continue
         try:
             payload = await _fetch_boxscore_cdn(game.game_id)
             game_team_rows, game_player_rows = _build_rows_from_live_boxscore(
@@ -740,10 +754,15 @@ async def ingest_game_boxscores_cdn(session: AsyncSession, games) -> tuple[int, 
                 game.date,
                 game.season,
             )
-            team_rows.extend(game_team_rows)
-            player_rows.extend(game_player_rows)
         except Exception as exc:
             log.warning("boxscore_cdn_fetch_failed", game_id=game.game_id, error=str(exc))
+            failed.append(game)
+            continue
+        if not game_player_rows:
+            log.warning("boxscore_cdn_no_player_rows", game_id=game.game_id)
+            failed.append(game)
+        team_rows.extend(game_team_rows)
+        player_rows.extend(game_player_rows)
 
     for row in player_rows:
         name = _PLAYER_ID_TO_NAME.get(row["player_id"], str(row["player_id"]))
@@ -1021,6 +1040,14 @@ async def ingest_game_boxscores_espn(session: AsyncSession, games) -> tuple[int,
 
     team_count = await upsert_team_game_logs(session, team_rows)
     player_count = await upsert_player_game_logs(session, player_rows)
+    # Players already in the table were skipped above, so a trade would leave their
+    # stored team stale. Refresh it from the logs now that these games are stored.
+    touched_players = sorted({row["player_id"] for row in player_rows})
+    if touched_players:
+        teams_updated = await sync_player_teams_from_logs(session, touched_players)
+        await session.commit()
+        if teams_updated:
+            log.info("boxscore_espn_player_teams_synced", players=teams_updated)
     if team_count or player_count:
         log.info(
             "boxscore_espn_ingested",
@@ -1028,6 +1055,73 @@ async def ingest_game_boxscores_espn(session: AsyncSession, games) -> tuple[int,
             team_rows=team_count,
             player_rows=player_count,
         )
+    return team_count, player_count
+
+
+async def sync_player_teams_from_logs(conn, player_ids: list[int]) -> int:
+    """Point ``players.team_id`` at the team of each player's most recent stored game.
+
+    ``conn`` is an ``AsyncSession`` or ``AsyncConnection``; the caller commits. The
+    team is derived from the stored logs, not from the order games were written in,
+    so an older game ingested late cannot move a player back to a former team.
+    Returns the number of players whose team changed.
+    """
+    updated = 0
+    for i in range(0, len(player_ids), BATCH_SIZE):
+        batch = player_ids[i : i + BATCH_SIZE]
+        ranked = (
+            select(
+                PlayerGameLog.player_id,
+                PlayerGameLog.team_id,
+                func.row_number()
+                .over(
+                    partition_by=PlayerGameLog.player_id,
+                    order_by=(PlayerGameLog.game_date.desc(), PlayerGameLog.log_id.desc()),
+                )
+                .label("recency"),
+            )
+            .where(PlayerGameLog.player_id.in_(batch))
+            .subquery()
+        )
+        latest = await conn.execute(
+            select(ranked.c.player_id, ranked.c.team_id).where(ranked.c.recency == 1)
+        )
+        latest_team = {player_id: team_id for player_id, team_id in latest.all()}
+        current = await conn.execute(
+            select(Player.player_id, Player.team_id).where(Player.player_id.in_(batch))
+        )
+        for player_id, team_id in current.all():
+            new_team_id = latest_team.get(player_id)
+            if new_team_id in (None, 0, team_id):
+                continue
+            await conn.execute(
+                update(Player).where(Player.player_id == player_id).values(team_id=new_team_id)
+            )
+            updated += 1
+    return updated
+
+
+async def ingest_game_boxscores_with_fallback(session_factory, games) -> tuple[int, int]:
+    """Ingest box scores from the NBA CDN, then from ESPN for each game the CDN missed.
+
+    The fallback is decided per game. A slate where the CDN serves one game and
+    fails another (or holds an ESPN event ID the CDN has no feed for) still gets
+    the missing games from ESPN. Each source uses its own session.
+    """
+    failed_games: list = []
+    async with session_factory() as session:
+        team_count, player_count = await ingest_game_boxscores_cdn(session, games, failed_games)
+    if failed_games:
+        log.warning(
+            "boxscore_cdn_incomplete_espn_fallback",
+            games=[game.game_id for game in failed_games],
+        )
+        async with session_factory() as session:
+            espn_team_count, espn_player_count = await ingest_game_boxscores_espn(
+                session, failed_games
+            )
+        team_count += espn_team_count
+        player_count += espn_player_count
     return team_count, player_count
 
 

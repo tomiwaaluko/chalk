@@ -268,16 +268,21 @@ class TestIngestGameBoxscoresEspnPlayers:
         session.execute = AsyncMock(return_value=known)
         upsert_player = AsyncMock()
         upsert_logs = AsyncMock(return_value=21)
+        sync_teams = AsyncMock(return_value=0)
 
         with (
             patch("chalk.ingestion.nba_fetcher._fetch_boxscore_espn", AsyncMock(return_value=summary)),
             patch("chalk.ingestion.nba_fetcher.upsert_player", upsert_player),
             patch("chalk.ingestion.nba_fetcher.upsert_team_game_logs", AsyncMock(return_value=2)),
             patch("chalk.ingestion.nba_fetcher.upsert_player_game_logs", upsert_logs),
+            patch("chalk.ingestion.nba_fetcher.sync_player_teams_from_logs", sync_teams),
         ):
             team_count, player_count = await ingest_game_boxscores_espn(session, [game])
 
         assert (team_count, player_count) == (2, 21)
+        # Every player in the box score is checked against his latest stored game.
+        assert len(sync_teams.await_args.args[1]) == 21
+        assert 1628369 in sync_teams.await_args.args[1]
         upserted = {call.args[1]: call.args for call in upsert_player.await_args_list}
         assert 1628369 not in upserted  # already in the DB: left alone
         assert len(upserted) == 20

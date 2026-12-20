@@ -9,6 +9,8 @@
 - `scripts/railway_ingest.py`: the odds step is skipped with `odds_skipped_missing_api_key` when `ODDS_API_KEY` is unset, instead of failing the cron.
 - `upsert_games` (`chalk/ingestion/seed.py`): the insert runs in a savepoint and, on a `uq_game_matchup` violation from a concurrent ingest, re-filters and retries once. The caller's transaction stays usable.
 - `upsert_games`: found while testing the above. Rows without a `status` (season-log ingests) inserted the column default, so `COALESCE(EXCLUDED.status, games.status)` reset finished games to `scheduled`. Status is now only updated by rows that carry one.
+- Daily box-score fallback (Codex review): the ESPN fallback is now decided per game. `ingest_game_boxscores_cdn` reports the games it could not supply (fetch error, no player rows, or an ESPN event ID it has no feed for) and the new `ingest_game_boxscores_with_fallback` sends exactly those to ESPN. Before, any positive CDN row count skipped ESPN for the whole slate. Both fallback sites in `scripts/railway_ingest.py` use it.
+- ESPN daily ingest (Codex review): `ingest_game_boxscores_espn` refreshes `players.team_id` for players already in the table, from each player's most recent stored game, so a trade is picked up and an older game ingested late cannot restore a former team. The backfill's `sync_player_teams` now delegates to the same `sync_player_teams_from_logs`.
 - `_get_injury_context`: injury statuses are trimmed and lower-cased before comparison, so `OUT` or ` Out ` count.
 - `chalk/mlb/fetcher.py`: a corrupt cache file is treated as a cache miss and rewritten, instead of aborting a whole backfill.
 - Migrations: `d4e5f6a7b8c9` downgrade dedupes to the old key before re-creating the old constraint; `e5f6a7b8c9d0` keeps the newest betting line across a canonical game and its duplicates (it used to always keep the canonical game's line, even when stale).
@@ -17,7 +19,7 @@
 - `.claude/commands/*.md`: all 13 `argument-hint` frontmatter lines are valid YAML now. Template and doc nits from the review.
 
 ### Metrics
-- Tests: 491 passed, 11 skipped (was 460 + 11); ruff clean.
+- Tests: 511 passed with `CHALK_TEST_POSTGRES_URL` set (500 + 11 skipped without; was 460 + 11); ruff clean.
 - Throwaway Postgres 16 container: full `alembic upgrade head`, `e5f6` on seeded duplicate games (newest line kept in all 5 cases), downgrade to `c3d4` with per-player rows present, upgrade back to head. `upsert_games` race reproduced with two real sessions: one retry, batch landed, caller's pending row survived.
 
 ### Pending
