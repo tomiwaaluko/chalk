@@ -227,7 +227,7 @@ pandas==2.3.3
     #   chalk (pyproject.toml)
     #   mlflow
     #   nba-api
-pillow==12.3.0
+pillow==13.0.0
     # via matplotlib
 pluggy==1.6.0
     # via pytest
