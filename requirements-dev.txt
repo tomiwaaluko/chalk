@@ -289,7 +289,7 @@ pytest-asyncio==1.5.0
     # via chalk (pyproject.toml)
 pytest-mock==3.17.0
     # via chalk (pyproject.toml)
-python-dateutil==2.9.0.post0
+python-dateutil==4.0.0
     # via
     #   graphene
     #   matplotlib
