@@ -83,7 +83,7 @@ factory-boy==3.3.3
     # via chalk (pyproject.toml)
 faker==40.83.0
     # via factory-boy
-fastapi==0.168.2
+fastapi==0.168.3
     # via
     #   chalk (pyproject.toml)
     #   mlflow-skinny
@@ -111,7 +111,7 @@ google-genai==2.10.0
     # via chalk (pyproject.toml)
 graphene==3.4.3
     # via mlflow
-graphql-core==3.2.14
+graphql-core==3.3.2
     # via
     #   graphene
     #   graphql-relay
@@ -299,7 +299,7 @@ python-dotenv==1.2.4
     #   mlflow-skinny
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via mlflow-skinny
 pytz==2026.6 ; python_full_version < '3.15'
     # via pandas
@@ -352,13 +352,13 @@ sqlalchemy==2.1.10
     #   optuna
 sqlparse==0.6.1
     # via mlflow-skinny
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   fastapi
     #   mlflow-skinny
 structlog==26.1.0
     # via chalk (pyproject.toml)
-tenacity==9.1.4
+tenacity==9.2.1
     # via google-genai
 threadpoolctl==3.8.0
     # via scikit-learn
