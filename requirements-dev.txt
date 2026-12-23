@@ -241,7 +241,7 @@ pillow==13.0.0
     # via matplotlib
 pluggy==1.7.0
     # via pytest
-polars==1.42.1
+polars==2.2.0
     # via chalk (pyproject.toml)
 polars-runtime-32==1.42.1
     # via polars
