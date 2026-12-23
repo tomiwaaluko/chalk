@@ -34,7 +34,7 @@ cryptography==51.0.1
     # via google-auth
 distro==1.9.0
     # via google-genai
-fastapi==0.168.2
+fastapi==0.168.3
     # via chalk (pyproject.toml)
 google-auth==2.63.7
     # via google-genai
@@ -150,11 +150,11 @@ sqlalchemy==2.1.10
     # via
     #   chalk (pyproject.toml)
     #   alembic
-starlette==1.10.0
+starlette==1.11.2
     # via fastapi
 structlog==26.1.0
     # via chalk (pyproject.toml)
-tenacity==9.1.4
+tenacity==9.2.1
     # via google-genai
 threadpoolctl==3.8.0
     # via scikit-learn
