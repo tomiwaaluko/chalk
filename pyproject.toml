@@ -3,7 +3,7 @@ name = "chalk"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.168.2",
+    "fastapi>=0.169.0",
     "uvicorn[standard]>=0.58.0",
     "sqlalchemy[asyncio]>=2.1.10",
     "asyncpg>=0.32.0",
@@ -38,7 +38,7 @@ dependencies = [
 #
 # Install with: pip install -e ".[training]"
 training = [
-    "mlflow>=3.18.2",
+    "mlflow>=3.19.0",
     "optuna>=3.6.0",
 ]
 
