@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-31 — Season backfill applied, idle services stopped, lightgbm advisory
+
+### Done
+- Ran `scripts/backfill_espn_game_logs.py --apply` against production (stats through 2026-12-30).
+- Stopped the `mlb-backfill-oneoff` deployments in production and staging (each was deployed although the job is one-off) and set their watch pattern to `manual-redeploy-only/**` so pushes do not restart them. Clear the watch pattern to re-enable.
+- CI: `pip-audit` ignores CVE-2026-92786 (lightgbm <= 4.7.0, no fixed release; not reachable, models are only loaded from files in the image).
+- CI: bumped `es-toolkit` 1.45.1 -> 1.54.0 in the dashboard lockfile to clear GHSA-mc5p-3gj7-h877 (high, fix available). Install, lint and build pass.
+
+### Metrics
+- 496 games, 996 team log rows (inserted or repaired), 10,928 player log rows and 89 players added.
+- Production totals: 13,796 games, 165,447 player logs.
+
+### Pending
+- 3 player log rows not written: Tyreke Key (ESPN 4279143) and Rafael Castro (ESPN 4684443) have no NBA player ID mapping yet.
+- Crons remain disabled; production `web` is still failed.
+
+### Next
+- Add the two player IDs to the fallback map and re-run the backfill with `--start 2026-12-23` (the resume state from this run is not in the repo).
+- Remove the lightgbm ignore once a fixed release exists.
+
 ## 2026-12-20 — PR #25 merge readiness (railway -> main)
 
 ### Done
