@@ -111,7 +111,7 @@ google-genai==2.10.0
     # via chalk (pyproject.toml)
 graphene==3.4.3
     # via mlflow
-graphql-core==3.3.2
+graphql-core==3.2.15
     # via
     #   graphene
     #   graphql-relay
@@ -141,8 +141,6 @@ idna==3.22
     #   httpx
     #   requests
     #   yarl
-importlib-metadata==9.0.0
-    # via mlflow-skinny
 iniconfig==2.3.1
     # via pytest
 itsdangerous==2.2.0
@@ -227,12 +225,7 @@ packaging==26.4
     #   optuna
     #   pytest
     #   skops
-pandas==3.1.2 ; python_full_version < '3.15'
-    # via
-    #   chalk (pyproject.toml)
-    #   mlflow
-    #   nba-api
-pandas==3.1.2 ; python_full_version >= '3.15'
+pandas==3.1.2
     # via
     #   chalk (pyproject.toml)
     #   mlflow
@@ -301,8 +294,6 @@ python-dotenv==1.2.5
     #   uvicorn
 python-multipart==0.0.37
     # via mlflow-skinny
-pytz==2026.6 ; python_full_version < '3.15'
-    # via pandas
 pywin32==312 ; sys_platform == 'win32'
     # via docker
 pyyaml==6.0.5
@@ -358,7 +349,7 @@ starlette==1.11.2
     #   mlflow-skinny
 structlog==26.1.0
     # via chalk (pyproject.toml)
-tenacity==9.2.1
+tenacity==9.1.4
     # via google-genai
 threadpoolctl==3.8.0
     # via scikit-learn
@@ -389,7 +380,7 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
-tzdata==2026.6 ; python_full_version < '3.15' or sys_platform == 'emscripten' or sys_platform == 'win32'
+tzdata==2026.6 ; sys_platform == 'emscripten' or sys_platform == 'win32'
     # via
     #   faker
     #   pandas
@@ -422,5 +413,3 @@ xgboost==3.2.0
     # via chalk (pyproject.toml)
 yarl==1.25.1
     # via aiohttp
-zipp==4.1.2
-    # via importlib-metadata
