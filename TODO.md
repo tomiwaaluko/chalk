@@ -61,6 +61,14 @@ Open, needs an operator decision:
 
 ---
 
+## Season backfill and CI advisory (2026-12-31)
+
+- [x] ESPN backfill applied to production through 2026-12-30 (no code change).
+- [x] `.github/workflows/ci.yml`: ignore CVE-2026-92786 (lightgbm, no fixed release) so the dependency audit can pass.
+- [x] Stopped both `mlb-backfill-oneoff` deployments.
+- [ ] Map Tyreke Key and Rafael Castro to NBA player IDs, then re-run the backfill.
+- [ ] Remove the audit ignore once lightgbm ships a fix.
+
 ## Dashboard redesign — landing page + board (2026-09-10)
 
 Branch `claude/landing-page-redesign-4ubp92`. Applied the refero-design
