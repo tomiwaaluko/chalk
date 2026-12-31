@@ -71,7 +71,7 @@ cryptography==48.0.1
     #   mlflow
 cycler==0.12.1
     # via matplotlib
-databricks-sdk==0.178.0
+databricks-sdk==0.180.0
     # via
     #   mlflow-skinny
     #   mlflow-tracing
@@ -83,7 +83,7 @@ factory-boy==3.3.3
     # via chalk (pyproject.toml)
 faker==40.83.0
     # via factory-boy
-fastapi==0.168.2
+fastapi==0.169.0
     # via
     #   chalk (pyproject.toml)
     #   mlflow-skinny
@@ -111,7 +111,7 @@ google-genai==2.10.0
     # via chalk (pyproject.toml)
 graphene==3.4.3
     # via mlflow
-graphql-core==3.2.14
+graphql-core==3.2.15
     # via
     #   graphene
     #   graphql-relay
@@ -133,7 +133,7 @@ httpx==0.29.0
     # via
     #   chalk (pyproject.toml)
     #   google-genai
-huey==3.5.5
+huey==3.5.6
     # via mlflow
 idna==3.22
     # via
@@ -141,8 +141,6 @@ idna==3.22
     #   httpx
     #   requests
     #   yarl
-importlib-metadata==9.0.0
-    # via mlflow-skinny
 iniconfig==2.3.1
     # via pytest
 itsdangerous==2.2.0
@@ -167,11 +165,11 @@ markupsafe==3.0.4
     #   werkzeug
 matplotlib==3.11.2
     # via mlflow
-mlflow==3.18.2
+mlflow==3.19.0
     # via chalk (pyproject.toml)
-mlflow-skinny==3.18.2
+mlflow-skinny==3.19.0
     # via mlflow
-mlflow-tracing==3.18.2
+mlflow-tracing==3.19.0
     # via mlflow
 multidict==6.7.1
     # via
@@ -227,12 +225,7 @@ packaging==26.4
     #   optuna
     #   pytest
     #   skops
-pandas==3.1.2 ; python_full_version < '3.15'
-    # via
-    #   chalk (pyproject.toml)
-    #   mlflow
-    #   nba-api
-pandas==3.1.2 ; python_full_version >= '3.15'
+pandas==3.1.2
     # via
     #   chalk (pyproject.toml)
     #   mlflow
@@ -276,7 +269,7 @@ pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
     # via chalk (pyproject.toml)
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pyparsing==3.3.4
     # via matplotlib
@@ -294,15 +287,13 @@ python-dateutil==2.9.0.post0
     #   graphene
     #   matplotlib
     #   pandas
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via
     #   mlflow-skinny
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via mlflow-skinny
-pytz==2026.6 ; python_full_version < '3.15'
-    # via pandas
 pywin32==312 ; sys_platform == 'win32'
     # via docker
 pyyaml==6.0.5
@@ -352,7 +343,7 @@ sqlalchemy==2.1.10
     #   optuna
 sqlparse==0.6.1
     # via mlflow-skinny
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   fastapi
     #   mlflow-skinny
@@ -389,7 +380,7 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
-tzdata==2026.6 ; python_full_version < '3.15' or sys_platform == 'emscripten' or sys_platform == 'win32'
+tzdata==2026.6 ; sys_platform == 'emscripten' or sys_platform == 'win32'
     # via
     #   faker
     #   pandas
@@ -422,5 +413,3 @@ xgboost==3.2.0
     # via chalk (pyproject.toml)
 yarl==1.25.1
     # via aiohttp
-zipp==4.1.2
-    # via importlib-metadata
