@@ -6,6 +6,7 @@
 - Ran `scripts/backfill_espn_game_logs.py --apply` against production (stats through 2026-12-30).
 - Stopped the `mlb-backfill-oneoff` deployments in production and staging (each was deployed although the job is one-off) and set their watch pattern to `manual-redeploy-only/**` so pushes do not restart them. Clear the watch pattern to re-enable.
 - CI: `pip-audit` ignores CVE-2026-92786 (lightgbm <= 4.7.0, no fixed release; not reachable, models are only loaded from files in the image).
+- CI: bumped `es-toolkit` 1.45.1 -> 1.54.0 in the dashboard lockfile to clear GHSA-mc5p-3gj7-h877 (high, fix available). Install, lint and build pass.
 
 ### Metrics
 - 496 games, 996 team log rows (inserted or repaired), 10,928 player log rows and 89 players added.
