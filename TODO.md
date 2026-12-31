@@ -9,6 +9,14 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### Dependabot PR triage (2026-12-31)
+
+- [x] polars and polars-runtime-32 bumped to 2.2.0 together (#67; #65 folded in). Files: `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`
+- [x] #66 closed (python-dateutil 4 conflicts with graphene)
+- [x] #70 lockfiles recompiled (tenacity 9.1.4, graphql-core 3.2.15)
+- [ ] Merge #67 and #70, and the rebased PRs once their checks pass
+- [ ] #60 TypeScript 7: blocked on typescript-eslint peer range
+
 ### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
 
 Done:
