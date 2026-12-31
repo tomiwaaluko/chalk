@@ -17,7 +17,7 @@
 - Crons remain disabled; production `web` is still failed.
 
 ### Next
-- Add the two player IDs to the fallback map and re-run the backfill (default start resumes at 2026-12-23).
+- Add the two player IDs to the fallback map and re-run the backfill with `--start 2026-12-23` (the resume state from this run is not in the repo).
 - Remove the lightgbm ignore once a fixed release exists.
 
 ## 2026-12-20 — PR #25 merge readiness (railway -> main)
