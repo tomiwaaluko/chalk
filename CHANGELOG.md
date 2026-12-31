@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-31 — Railway `web` restored in production and staging
+
+### Done
+- Set `ALLOWED_ORIGINS` on `web` to the matching `thepaint` origin in each environment (it was `*`, rejected at startup) and redeployed. No app code change.
+- Fixed the frontend service name and `ALLOWED_ORIGINS` example in the Railway deployment skill.
+
+### Metrics
+- `/v1/health` returns 200 in both environments (`database: ok`, `redis: error`); production player history and predict endpoints answer.
+
+### Pending
+- `Redis` is not deployed: caching is off and rate limits are per-process.
+- Staging `thepaint` calls `web-staging-4c591`, but staging `web` is `web-staging-5226`.
+
+### Next
+- Set `VITE_API_URL` on staging `thepaint` to the staging `web` domain and redeploy it.
+
 ## 2026-12-31 — Season backfill applied, idle services stopped, lightgbm advisory
 
 ### Done

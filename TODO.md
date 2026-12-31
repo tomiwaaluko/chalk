@@ -27,8 +27,9 @@ Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/pred
 three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
 
 Open:
-- [ ] Railway staging `web` fails to start until `ALLOWED_ORIGINS` no longer contains `*` (operator)
-- [ ] Production `web` needs the same variable set before it deploys this code
+- [x] Railway staging `web` starts: `ALLOWED_ORIGINS` no longer `*` (2026-12-31)
+- [x] Production `web` had the same `*` value and is fixed too (2026-12-31)
+- [ ] Staging `thepaint` `VITE_API_URL` points at a domain that does not exist
 
 ### Security hardening (2026-07-26, branch `chore/security`)
 
@@ -50,7 +51,7 @@ Done:
 
 Open, needs an operator decision:
 - [ ] Confirm `TRUSTED_PROXY_HOPS=1` matches the live Railway topology
-- [ ] Set `ALLOWED_ORIGINS` explicitly in Railway (the default bakes in a localhost origin)
+- [x] Set `ALLOWED_ORIGINS` explicitly in Railway (2026-12-31)
 - [ ] Decide whether to authenticate the public API — deliberately out of scope, breaks the dashboard
 - [ ] Consider hash-pinning `models/*.joblib`; they execute code on load at web-process startup
 
