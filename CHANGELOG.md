@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-31 — Dependabot PRs merged into `railway`
+
+### Done
+- Merged into `railway`: #70 (`f0e228b`), #67 (`f4d53c3`), #61 (`25ef225`), #62 (`887266d`), #63 (`c5ab791`) and #69 (`375f686`).
+- Closed: #65 (folded into #67), #66 (python-dateutil conflict) and #68 (importlib-metadata is no longer a dependency; Dependabot closed it).
+
+### Metrics
+- Python 3.11 with #70 and #67 combined: 510 tests passed, 11 skipped; ruff and `pip check` clean; the runtime lockfile resolves for Linux.
+
+### Pending
+- #60 (TypeScript 7) is still open because of the typescript-eslint peer conflict.
+- `main` has not been updated; these merges are on `railway` only.
+
+### Next
+- Revisit #60 once typescript-eslint supports TypeScript 7.
+
 ## 2026-12-31 — Railway `web` restored in production and staging
 
 ### Done
@@ -28,12 +44,11 @@
 - Python 3.11 with the combined polars lockfile: 510 tests passed, 11 skipped; ruff and `pip check` clean; both lockfiles resolve for Linux.
 
 ### Pending
-- None of these PRs is merged.
 - #60 (TypeScript 7) waits for typescript-eslint to support it.
-- #68 (importlib-metadata) is likely moot once #70 merges: mlflow-skinny 3.19.0 no longer depends on it.
+- The other open PRs from this triage were merged or closed later the same day (see "Dependabot PRs merged into `railway`" above).
 
 ### Next
-- Review and merge once checks pass. Recompiling the lockfiles on `railway` also drops stale `pytz` and `pandas` marker lines; #70 includes that cleanup.
+- Recompiling the lockfiles on `railway` drops stale `pytz` and `pandas` marker lines; #70 included that cleanup.
 
 ## 2026-12-31 — Season backfill applied, idle services stopped, lightgbm advisory
 

@@ -14,8 +14,9 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 - [x] polars and polars-runtime-32 bumped to 2.2.0 together (#67; #65 folded in). Files: `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`
 - [x] #66 closed (python-dateutil 4 conflicts with graphene)
 - [x] #70 lockfiles recompiled (tenacity 9.1.4, graphql-core 3.2.15)
-- [ ] Merge #67 and #70, and the rebased PRs once their checks pass
-- [ ] #60 TypeScript 7: blocked on typescript-eslint peer range
+- [x] Merged into `railway`: #70, #67 and the rebased dashboard PRs #61, #62, #63, #69
+- [x] #68 closed (importlib-metadata is no longer a dependency)
+- [ ] #60 TypeScript 7: still open, blocked on typescript-eslint peer range
 
 ### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
 
