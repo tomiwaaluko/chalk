@@ -10,7 +10,7 @@ description: Use this skill when working on Railway deployment configuration, cr
 | Service Name | Type | Purpose |
 |---|---|---|
 | `web` | Web service | FastAPI API (chalk/api/main.py) |
-| `chalk` | Web service | React frontend (dashboard/) |
+| `thepaint` | Web service | React frontend (dashboard/) |
 | `Redis` | Redis add-on | Shared cache for all services |
 | `ingest` | Cron job | Daily data ingestion at 07:00 UTC |
 | `prediction` | Cron job | Daily prediction generation at 18:00 UTC |
@@ -67,7 +67,7 @@ Each service points to its own config file in the repo root.
 ```
 DATABASE_URL   = postgresql+asyncpg://...@aws-1-us-east-1.pooler.supabase.com:5432/postgres
 REDIS_URL      = redis://default:<password>@redis.railway.internal:6379
-ALLOWED_ORIGINS = https://chalk-production.up.railway.app
+ALLOWED_ORIGINS = https://thepaint-production.up.railway.app   # exact frontend origin(s), comma-separated; "*" stops startup
 LOG_LEVEL      = INFO
 ODDS_API_KEY   = <key>
 MLFLOW_TRACKING_URI = (leave blank or point at a deployed MLflow service)

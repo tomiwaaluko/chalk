@@ -14,8 +14,9 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 - [x] polars and polars-runtime-32 bumped to 2.2.0 together (#67; #65 folded in). Files: `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`
 - [x] #66 closed (python-dateutil 4 conflicts with graphene)
 - [x] #70 lockfiles recompiled (tenacity 9.1.4, graphql-core 3.2.15)
-- [ ] Merge #67 and #70, and the rebased PRs once their checks pass
-- [ ] #60 TypeScript 7: blocked on typescript-eslint peer range
+- [x] Merged into `railway`: #70, #67 and the rebased dashboard PRs #61, #62, #63, #69
+- [x] #68 closed (importlib-metadata is no longer a dependency)
+- [ ] #60 TypeScript 7: still open, blocked on typescript-eslint peer range
 
 ### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
 
@@ -35,8 +36,9 @@ Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/pred
 three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
 
 Open:
-- [ ] Railway staging `web` fails to start until `ALLOWED_ORIGINS` no longer contains `*` (operator)
-- [ ] Production `web` needs the same variable set before it deploys this code
+- [x] Railway staging `web` starts: `ALLOWED_ORIGINS` no longer `*` (2026-12-31)
+- [x] Production `web` had the same `*` value and is fixed too (2026-12-31)
+- [ ] Staging `thepaint` `VITE_API_URL` points at a domain that does not exist
 
 ### Security hardening (2026-07-26, branch `chore/security`)
 
@@ -58,7 +60,7 @@ Done:
 
 Open, needs an operator decision:
 - [ ] Confirm `TRUSTED_PROXY_HOPS=1` matches the live Railway topology
-- [ ] Set `ALLOWED_ORIGINS` explicitly in Railway (the default bakes in a localhost origin)
+- [x] Set `ALLOWED_ORIGINS` explicitly in Railway (2026-12-31)
 - [ ] Decide whether to authenticate the public API — deliberately out of scope, breaks the dashboard
 - [ ] Consider hash-pinning `models/*.joblib`; they execute code on load at web-process startup
 
