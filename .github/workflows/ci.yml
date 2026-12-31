@@ -90,7 +90,11 @@ jobs:
       - name: pip-audit (runtime dependencies)
         run: |
           pip install pip-audit
-          pip-audit --requirement requirements.txt --strict
+          # CVE-2026-92786 (lightgbm <= 4.7.0, out-of-bounds write from a crafted
+          # model): no fixed release exists. Not reachable here - models are only
+          # loaded from files built into the image, via joblib.load, so anyone who
+          # could replace one could already run code. Remove once a fix ships.
+          pip-audit --requirement requirements.txt --strict --ignore-vuln CVE-2026-92786
 
       # Unlike pip-audit above, this is not a hard fail on everything.
       # `npm audit --audit-level=high` fails on advisories with no available
