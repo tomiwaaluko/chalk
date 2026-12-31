@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-31 — Dependabot PR triage, polars 2.2.0
+
+### Done
+- Bumped `polars` 1.42.1 -> 2.2.0 and `polars-runtime-32` 1.42.1 -> 2.2.0 together. polars pins its runtime to the same version, so Dependabot's two separate PRs (#67, #65) could not resolve on their own. #65 was folded into #67 and closed. No Python file in the repo imports polars.
+- #66 (python-dateutil 4.0.0) closed: graphene 3.4.3 requires `python-dateutil<3`.
+- #70 (minor-and-patch group): lockfiles recompiled so it resolves. `tenacity` stays at 9.1.4 (google-genai 2.10.0 requires `<9.2.0`) and `graphql-core` goes to 3.2.15 rather than 3.3.2 (graphene 3.4.3 requires `<3.3`).
+- Requested Dependabot rebases on #60, #61, #62, #63, #68 and #69. Their audit failures were the lightgbm advisory that #71 handles; #60 also has a TypeScript 7 peer conflict with typescript-eslint.
+
+### Metrics
+- Python 3.11 with the combined polars lockfile: 510 tests passed, 11 skipped; ruff and `pip check` clean; both lockfiles resolve for Linux.
+
+### Pending
+- None of these PRs is merged.
+- #60 (TypeScript 7) waits for typescript-eslint to support it.
+- #68 (importlib-metadata) is likely moot once #70 merges: mlflow-skinny 3.19.0 no longer depends on it.
+
+### Next
+- Review and merge once checks pass. Recompiling the lockfiles on `railway` also drops stale `pytz` and `pandas` marker lines; #70 includes that cleanup.
+
 ## 2026-12-31 — Season backfill applied, idle services stopped, lightgbm advisory
 
 ### Done
