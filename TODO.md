@@ -9,6 +9,11 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### Staging cron restoration (2027-01-02)
+
+- `railway.ingest.json` and `railway.predict.json` restore the pre-offseason scripts, schedules, and retries so staging can run both services as exiting jobs.
+- [ ] Apply the schedules to staging after the PR merges. Production settings are out of scope.
+
 ### Slate load failures (2027-01-02, PR #75)
 
 - [x] `/v1/games/today` reads only Redis and the database; no outside scoreboard fetch in the request
