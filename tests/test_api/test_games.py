@@ -1,5 +1,5 @@
 """Tests for the /v1/games/today endpoint."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -7,9 +7,9 @@ from httpx import ASGITransport, AsyncClient
 
 from chalk.api.dependencies import get_db, get_redis
 from chalk.api.main import app
+from chalk.api.routes import games as games_route
 from chalk.api.routes.games import ET_TZ
-
-INGEST_PATCH = "chalk.api.routes.games.ingest_today_scoreboard"
+from chalk.api.schemas import TodayGamesResponse
 
 
 def _today_et() -> date:
@@ -37,6 +37,7 @@ def _make_empty_result():
     result = MagicMock()
     result.scalars.return_value.all.return_value = []
     result.scalar.return_value = None
+    result.scalar_one_or_none.return_value = None
     return result
 
 
@@ -45,14 +46,25 @@ def _make_games_result(games):
     result = MagicMock()
     result.scalars.return_value.all.return_value = games
     result.scalar.return_value = None
+    result.scalar_one_or_none.return_value = None
+    return result
+
+
+def _make_evidence_result():
+    """Mock result for the future-schedule evidence query."""
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+    result.scalar.return_value = None
+    result.scalar_one_or_none.return_value = "0022500999"
     return result
 
 
 @pytest.mark.asyncio
-@patch(INGEST_PATCH, new_callable=AsyncMock, return_value=0)
-async def test_today_games_returns_empty_list_when_no_games(mock_ingest):
+async def test_today_games_empty_db_is_unavailable():
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=_make_empty_result())
+    empty = _make_empty_result()
+    db.execute = AsyncMock(side_effect=[empty, empty, empty])
+
     redis = _make_redis()
 
     async def fake_db():
@@ -69,10 +81,39 @@ async def test_today_games_returns_empty_list_when_no_games(mock_ingest):
             resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
         data = resp.json()
-        assert "date" in data
-        assert "games" in data
-        assert isinstance(data["games"], list)
-        assert len(data["games"]) == 0
+        assert data["games"] == []
+        assert data["slate_status"] == "unavailable"
+        redis.setex.assert_not_awaited()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_today_games_no_slate_but_future_game_is_no_games():
+    empty = _make_empty_result()
+    evidence = _make_evidence_result()
+
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=[empty, empty, evidence])
+
+    redis = _make_redis()
+
+    async def fake_db():
+        yield db
+
+    async def fake_redis():
+        yield redis
+
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_redis] = fake_redis
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get("/v1/games/today")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["games"] == []
+        assert data["slate_status"] == "no_games"
     finally:
         app.dependency_overrides.clear()
 
@@ -114,20 +155,70 @@ async def test_today_games_returns_game_list():
         assert resp.status_code == 200
         data = resp.json()
         assert len(data["games"]) >= 1
+        assert data["slate_status"] == "ok"
         game = data["games"][0]
         assert game["game_id"] == "0022500100"
         assert game["home_team"] == "BOS"
         assert game["away_team"] == "LAL"
         assert game["status"] == "scheduled"
+        assert redis.setex.await_count >= 1
     finally:
         app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio
-@patch(INGEST_PATCH, new_callable=AsyncMock, return_value=0)
-async def test_today_games_response_schema(mock_ingest):
+async def test_today_games_tomorrow_fallback_is_ok():
+    tomorrow = _today_et() + timedelta(days=1)
+    mock_game = MagicMock()
+    mock_game.game_id = "0022500200"
+    mock_game.date = tomorrow
+    mock_game.home_team_id = 1
+    mock_game.away_team_id = 2
+    mock_game.status = "scheduled"
+
+    mock_home = MagicMock()
+    mock_home.abbreviation = "NYK"
+    mock_away = MagicMock()
+    mock_away.abbreviation = "MIA"
+
+    empty = _make_empty_result()
+    tomorrow_result = _make_games_result([mock_game])
+
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=_make_empty_result())
+    db.execute = AsyncMock(side_effect=[empty, tomorrow_result])
+    db.get = AsyncMock(
+        side_effect=lambda model, tid: mock_home if tid == 1 else mock_away
+    )
+
+    redis = _make_redis()
+
+    async def fake_db():
+        yield db
+
+    async def fake_redis():
+        yield redis
+
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_redis] = fake_redis
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get("/v1/games/today")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["slate_status"] == "ok"
+        assert len(data["games"]) == 1
+        assert data["date"] == str(tomorrow)
+        assert data["games"][0]["game_id"] == "0022500200"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_today_games_response_schema():
+    db = AsyncMock()
+    empty = _make_empty_result()
+    db.execute = AsyncMock(side_effect=[empty, empty, empty])
     redis = _make_redis()
 
     async def fake_db():
@@ -145,20 +236,20 @@ async def test_today_games_response_schema(mock_ingest):
         data = resp.json()
         assert "date" in data
         assert "games" in data
+        assert "slate_status" in data
         date.fromisoformat(data["date"])
     finally:
         app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio
-@patch(INGEST_PATCH, new_callable=AsyncMock, return_value=0)
-async def test_today_games_no_stale_fallback(mock_ingest):
+async def test_today_games_no_stale_fallback():
     """When no current slate exists, return empty list rather than stale games."""
 
     empty = _make_empty_result()
 
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[empty, empty])
+    db.execute = AsyncMock(side_effect=[empty, empty, empty])
 
     redis = _make_redis()
 
@@ -176,40 +267,42 @@ async def test_today_games_no_stale_fallback(mock_ingest):
             resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
         data = resp.json()
-        # The route's "today" is the US Eastern date; date.today() is the runner's (UTC in
-        # CI), which is a day ahead between midnight and 5 AM UTC.
         assert data["date"] == str(_today_et())
         assert data["games"] == []
+        assert data["slate_status"] == "unavailable"
     finally:
         app.dependency_overrides.clear()
 
 
-@pytest.mark.asyncio
-async def test_today_games_auto_ingest_fallback():
-    """When no games in DB, auto-ingest from NBA API fetches them."""
-    mock_game = MagicMock()
-    mock_game.game_id = "0022500921"
-    mock_game.date = _today_et()
-    mock_game.home_team_id = 1
-    mock_game.away_team_id = 2
-    mock_game.status = "scheduled"
+def test_cached_today_payload_without_slate_status_parses():
+    """Legacy Redis entries omitted slate_status; default keeps them valid."""
+    today = _today_et()
+    parsed = TodayGamesResponse.model_validate(
+        {
+            "date": today,
+            "games": [
+                {
+                    "game_id": "0022500100",
+                    "date": today,
+                    "home_team_id": 1,
+                    "away_team_id": 2,
+                    "home_team": "BOS",
+                    "away_team": "LAL",
+                    "status": "scheduled",
+                }
+            ],
+        }
+    )
+    assert parsed.slate_status == "ok"
 
-    mock_home = MagicMock()
-    mock_home.abbreviation = "CLE"
-    mock_away = MagicMock()
-    mock_away.abbreviation = "BOS"
+
+@pytest.mark.asyncio
+async def test_today_games_never_calls_upstream_scoreboard():
+    assert not hasattr(games_route, "ingest_today_scoreboard")
 
     empty = _make_empty_result()
-    after_ingest = _make_games_result([mock_game])
-    tomorrow_empty = _make_empty_result()
-
     db = AsyncMock()
-    # 1=today (empty), 2=today after ingest (has game), 3=tomorrow (empty)
-    db.execute = AsyncMock(side_effect=[empty, after_ingest, tomorrow_empty])
-    db.get = AsyncMock(
-        side_effect=lambda model, tid: mock_home if tid == 1 else mock_away
-    )
-
+    db.execute = AsyncMock(side_effect=[empty, empty, empty])
     redis = _make_redis()
 
     async def fake_db():
@@ -220,14 +313,24 @@ async def test_today_games_auto_ingest_fallback():
 
     app.dependency_overrides[get_db] = fake_db
     app.dependency_overrides[get_redis] = fake_redis
+
+    mock_ingest = AsyncMock()
+    mock_cdn = AsyncMock()
+    mock_espn = AsyncMock()
     try:
-        with patch(INGEST_PATCH, new_callable=AsyncMock, return_value=1):
+        with (
+            patch(
+                "chalk.ingestion.nba_fetcher.ingest_today_scoreboard", mock_ingest
+            ),
+            patch("chalk.ingestion.nba_fetcher._fetch_scoreboard_cdn", mock_cdn),
+            patch("chalk.ingestion.nba_fetcher._fetch_scoreboard_espn", mock_espn),
+        ):
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://test") as client:
                 resp = await client.get("/v1/games/today")
         assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["games"]) == 1
-        assert data["games"][0]["game_id"] == "0022500921"
+        mock_ingest.assert_not_awaited()
+        mock_cdn.assert_not_awaited()
+        mock_espn.assert_not_awaited()
     finally:
         app.dependency_overrides.clear()

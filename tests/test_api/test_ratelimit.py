@@ -63,10 +63,6 @@ def api_client_factory(monkeypatch):
 
     app.dependency_overrides[get_db] = fake_db
     app.dependency_overrides[get_redis] = fake_redis
-    # Avoid outbound NBA API calls from the /today auto-ingest fallback.
-    monkeypatch.setattr(
-        "chalk.api.routes.games.ingest_today_scoreboard", AsyncMock(return_value=0)
-    )
 
     def make():
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
@@ -120,13 +116,7 @@ async def test_degrades_to_local_counter_when_redis_unavailable(
 ):
     """A Redis outage must not remove the limit entirely.
 
-    This previously asserted fail-open: every request was allowed when Redis
-    was unreachable. That is worse than it sounds, because the ingest stampede
-    lock in routes/games.py ALSO defaults to acquired on a Redis error - so one
-    outage removed both abuse controls at the same moment, exactly when the
-    backend could least absorb the load.
-
-    The limiter now degrades to an in-process counter instead.
+    The limiter degrades to an in-process counter instead of failing open.
     """
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
@@ -266,32 +256,6 @@ async def test_nocache_with_valid_token_bypasses_cache(api_client_factory, monke
             headers={"X-Invalidation-Token": "sekrit"},
         )
     assert resp.status_code == 404
-
-
-async def test_today_auto_ingest_skipped_when_lock_held(monkeypatch):
-    """When another worker holds the ingest lock, no outbound fetch happens."""
-    db = _mock_db_empty()
-    redis = _mock_redis()
-    redis.set = AsyncMock(return_value=None)  # lock not acquired
-
-    async def fake_db():
-        yield db
-
-    async def fake_redis():
-        yield redis
-
-    mock_ingest = AsyncMock(return_value=0)
-    monkeypatch.setattr("chalk.api.routes.games.ingest_today_scoreboard", mock_ingest)
-
-    app.dependency_overrides[get_db] = fake_db
-    app.dependency_overrides[get_redis] = fake_redis
-    try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            resp = await client.get("/v1/games/today")
-        assert resp.status_code == 200
-        mock_ingest.assert_not_awaited()
-    finally:
-        app.dependency_overrides.clear()
 
 
 class _FakeClient:

@@ -1,5 +1,6 @@
 """Pydantic request/response schemas for the Chalk prediction API."""
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -98,6 +99,8 @@ class GameSummary(BaseModel):
 class TodayGamesResponse(BaseModel):
     date: date
     games: list[GameSummary]
+    # Default keeps Redis payloads cached before this field shipped (non-empty slates only).
+    slate_status: Literal["ok", "no_games", "unavailable"] = "ok"
 
 
 class HealthResponse(BaseModel):

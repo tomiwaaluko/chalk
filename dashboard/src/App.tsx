@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { chalkApi } from "./api/chalk";
 import { GameCard } from "./components/SlateView/GameCard";
 import { GameDetailView } from "./components/SlateView/GameDetailView";
-import { useHealth } from "./hooks/useGameSlate";
+import { useHealth, useTodayGames } from "./hooks/useGameSlate";
 import type { OverUnderLine, FantasyProjection } from "./types/chalk";
 
 const queryClient = new QueryClient({
@@ -140,16 +140,22 @@ function Dashboard() {
     isLoading: gamesLoading,
     isError: gamesError,
     refetch: refetchGames,
-  } = useQuery({
-    queryKey: ["todayGames"],
-    queryFn: () => chalkApi.getTodayGames(),
-    staleTime: 3 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
-  });
+  } = useTodayGames();
 
   const todayGames = todayData?.games ?? [];
   const effectiveGameId = selectedGameId || todayGames[0]?.game_id || "";
-  const slateFailed = gamesError && !todayData;
+  const slateConfirmedEmpty = todayData?.slate_status === "no_games";
+  const slateUnavailableFromApi =
+    todayData?.slate_status === "unavailable" ||
+    (todayData != null &&
+      todayData.slate_status == null &&
+      todayData.games.length === 0);
+  const slateFailed =
+    (gamesError && !todayData) || slateUnavailableFromApi;
+  const slateErrorBody =
+    gamesError && !todayData
+      ? "The request failed or timed out. The board retries every five minutes, or you can retry now."
+      : "Today's slate is not loaded yet. That is not the same as an empty schedule. The board retries every five minutes, or you can retry now.";
 
   // 2. Full predictions for the selected game only.
   const {
@@ -300,11 +306,11 @@ function Dashboard() {
                       />
                     </div>
                   ))
-                ) : (
+                ) : slateConfirmedEmpty ? (
                   <p className="rounded-md border border-dashed border-hairline px-3 py-6 text-center text-[0.8125rem] leading-relaxed text-subtle">
                     No games scheduled today.
                   </p>
-                )}
+                ) : null}
               </div>
             </div>
           </aside>
@@ -330,12 +336,12 @@ function Dashboard() {
             ) : slateFailed ? (
               <ErrorState
                 title="Couldn't load today's slate"
-                body="The API didn't answer, so this is not the same as an empty slate. The board retries every five minutes, or you can retry now."
+                body={slateErrorBody}
                 onRetry={() => refetchGames()}
               />
             ) : gamesLoading ? (
               <ContentSkeleton />
-            ) : (
+            ) : slateConfirmedEmpty ? (
               <div className="rounded-md border border-dashed border-hairline px-6 py-20 text-center">
                 <p className="text-[0.9375rem] font-medium text-muted">
                   Nothing on the board
@@ -345,7 +351,7 @@ function Dashboard() {
                   each morning at 07:00 UTC and projections post at 18:00 UTC.
                 </p>
               </div>
-            )}
+            ) : null}
           </main>
         </div>
       </div>
