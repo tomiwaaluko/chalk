@@ -5,7 +5,9 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "startCommand": "echo 'NBA offseason — ingest cron disabled until 2025-26 season'",
-    "restartPolicyType": "NEVER"
+    "cronSchedule": "0 7 * * *",
+    "startCommand": "python scripts/railway_ingest.py",
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 2
   }
 }

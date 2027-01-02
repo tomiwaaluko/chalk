@@ -1,5 +1,19 @@
 # Changelog
 
+## 2027-01-02 — Restore ingest and prediction cron configs
+
+### Done
+- Restored the pre-offseason Railway schedules, Python entrypoints, and failure retry policies in `railway.ingest.json` and `railway.predict.json`.
+
+### Metrics
+- Ingest is scheduled for 07:00 UTC with up to two retries; prediction is scheduled for 18:00 UTC with up to one retry.
+
+### Pending
+- No live Railway service settings were changed. Production restoration is out of scope.
+
+### Next
+- Apply the staging schedules in a separate operations step after the PR merges.
+
 ## 2027-01-02 — Slate no longer waits on outside scoreboards
 
 ### Done
