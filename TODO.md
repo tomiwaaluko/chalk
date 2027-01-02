@@ -9,6 +9,16 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### Slate load failures (2027-01-02, PR #75)
+
+- [x] `/v1/games/today` reads only Redis and the database; no outside scoreboard fetch in the request
+- [x] `slate_status` added; the dashboard shows could-not-load unless `no_games` is confirmed; 10s slate timeout
+- [ ] Ingest must run to fill the slate; until it does, the dashboard shows could-not-load
+- [ ] A true no-games day can still show could-not-load unless a later game is stored. Fix: have ingest record successful runs
+
+Files: `chalk/api/routes/games.py`, `chalk/api/schemas.py`, `dashboard/src/App.tsx`, `dashboard/src/api/chalk.ts`,
+`dashboard/src/hooks/useGameSlate.ts`, `dashboard/src/types/chalk.ts`, `tests/test_api/test_games.py`, `tests/test_api/test_ratelimit.py`.
+
 ### Dependabot PR triage (2026-12-31)
 
 - [x] polars and polars-runtime-32 bumped to 2.2.0 together (#67; #65 folded in). Files: `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`

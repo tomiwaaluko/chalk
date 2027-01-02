@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { chalkApi } from "./api/chalk";
 import { GameCard } from "./components/SlateView/GameCard";
 import { GameDetailView } from "./components/SlateView/GameDetailView";
-import { useHealth } from "./hooks/useGameSlate";
+import { useHealth, useTodayGames } from "./hooks/useGameSlate";
 import type { OverUnderLine, FantasyProjection } from "./types/chalk";
 
 const queryClient = new QueryClient({
@@ -140,16 +140,17 @@ function Dashboard() {
     isLoading: gamesLoading,
     isError: gamesError,
     refetch: refetchGames,
-  } = useQuery({
-    queryKey: ["todayGames"],
-    queryFn: () => chalkApi.getTodayGames(),
-    staleTime: 3 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
-  });
+  } = useTodayGames();
 
   const todayGames = todayData?.games ?? [];
   const effectiveGameId = selectedGameId || todayGames[0]?.game_id || "";
-  const slateFailed = gamesError && !todayData;
+  const slateFailed = todayData
+    ? todayGames.length === 0 && todayData.slate_status !== "no_games"
+    : gamesError;
+  const slateErrorBody =
+    gamesError && !todayData
+      ? "The request failed or timed out. The board retries every five minutes, or you can retry now."
+      : "Today's schedule hasn't loaded, so we can't tell yet whether there are games. The board retries every five minutes, or you can retry now.";
 
   // 2. Full predictions for the selected game only.
   const {
@@ -330,7 +331,7 @@ function Dashboard() {
             ) : slateFailed ? (
               <ErrorState
                 title="Couldn't load today's slate"
-                body="The API didn't answer, so this is not the same as an empty slate. The board retries every five minutes, or you can retry now."
+                body={slateErrorBody}
                 onRetry={() => refetchGames()}
               />
             ) : gamesLoading ? (

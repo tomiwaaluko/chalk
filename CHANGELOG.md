@@ -1,5 +1,24 @@
 # Changelog
 
+## 2027-01-02 — Slate no longer waits on outside scoreboards
+
+### Done
+- `GET /v1/games/today` no longer fetches stats.nba.com, the NBA CDN or ESPN inside the request. It reads only Redis and the database, so the auto-ingest call and its Redis lock are gone.
+- The response has a new `slate_status` field: `ok` (games returned), `no_games` (none today or tomorrow, but a later game is stored) or `unavailable` (nothing stored to tell either way).
+- The dashboard shows "Couldn't load today's slate" unless the API confirms `no_games`. Before, a failed load was shown as "There are no NBA games scheduled today".
+- Dashboard requests now time out: 10s for the slate and health calls, 60s for the rest. A slate timeout is not retried automatically.
+
+### Metrics
+- 512 tests passed, 11 skipped; dashboard lint and build pass.
+- With an API that never answers, the dashboard showed the error after 10.5s (local preview build).
+
+### Pending
+- Only ingest fills the slate now. While it is off, the dashboard shows the could-not-load state.
+- A real no-games day also shows could-not-load unless a later game is stored, because ingest stores nothing both when there are no games and when every source fails.
+
+### Next
+- Have ingest record successful runs so the API can confirm a no-games day.
+
 ## 2026-12-31 — Dependabot PRs merged into `railway`
 
 ### Done

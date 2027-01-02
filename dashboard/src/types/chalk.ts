@@ -82,6 +82,7 @@ export interface GameSummary {
 export interface TodayGamesResponse {
   date: string;
   games: GameSummary[];
+  slate_status?: "ok" | "no_games" | "unavailable";
 }
 
 export interface HealthResponse {
