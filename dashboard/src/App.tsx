@@ -144,18 +144,13 @@ function Dashboard() {
 
   const todayGames = todayData?.games ?? [];
   const effectiveGameId = selectedGameId || todayGames[0]?.game_id || "";
-  const slateConfirmedEmpty = todayData?.slate_status === "no_games";
-  const slateUnavailableFromApi =
-    todayData?.slate_status === "unavailable" ||
-    (todayData != null &&
-      todayData.slate_status == null &&
-      todayData.games.length === 0);
-  const slateFailed =
-    (gamesError && !todayData) || slateUnavailableFromApi;
+  const slateFailed = todayData
+    ? todayGames.length === 0 && todayData.slate_status !== "no_games"
+    : gamesError;
   const slateErrorBody =
     gamesError && !todayData
       ? "The request failed or timed out. The board retries every five minutes, or you can retry now."
-      : "Today's slate is not loaded yet. That is not the same as an empty schedule. The board retries every five minutes, or you can retry now.";
+      : "Today's schedule hasn't loaded, so we can't tell yet whether there are games. The board retries every five minutes, or you can retry now.";
 
   // 2. Full predictions for the selected game only.
   const {
@@ -306,11 +301,11 @@ function Dashboard() {
                       />
                     </div>
                   ))
-                ) : slateConfirmedEmpty ? (
+                ) : (
                   <p className="rounded-md border border-dashed border-hairline px-3 py-6 text-center text-[0.8125rem] leading-relaxed text-subtle">
                     No games scheduled today.
                   </p>
-                ) : null}
+                )}
               </div>
             </div>
           </aside>
@@ -341,7 +336,7 @@ function Dashboard() {
               />
             ) : gamesLoading ? (
               <ContentSkeleton />
-            ) : slateConfirmedEmpty ? (
+            ) : (
               <div className="rounded-md border border-dashed border-hairline px-6 py-20 text-center">
                 <p className="text-[0.9375rem] font-medium text-muted">
                   Nothing on the board
@@ -351,7 +346,7 @@ function Dashboard() {
                   each morning at 07:00 UTC and projections post at 18:00 UTC.
                 </p>
               </div>
-            ) : null}
+            )}
           </main>
         </div>
       </div>
