@@ -1,5 +1,94 @@
 # Changelog
 
+## 2027-01-02 — Slate no longer waits on outside scoreboards
+
+### Done
+- `GET /v1/games/today` no longer fetches stats.nba.com, the NBA CDN or ESPN inside the request. It reads only Redis and the database, so the auto-ingest call and its Redis lock are gone.
+- The response has a new `slate_status` field: `ok` (games returned), `no_games` (none today or tomorrow, but a later game is stored) or `unavailable` (nothing stored to tell either way).
+- The dashboard shows "Couldn't load today's slate" unless the API confirms `no_games`. Before, a failed load was shown as "There are no NBA games scheduled today".
+- Dashboard requests now time out: 10s for the slate and health calls, 60s for the rest. A slate timeout is not retried automatically.
+
+### Metrics
+- 512 tests passed, 11 skipped; dashboard lint and build pass.
+- With an API that never answers, the dashboard showed the error after 10.5s (local preview build).
+
+### Pending
+- Only ingest fills the slate now. While it is off, the dashboard shows the could-not-load state.
+- A real no-games day also shows could-not-load unless a later game is stored, because ingest stores nothing both when there are no games and when every source fails.
+
+### Next
+- Have ingest record successful runs so the API can confirm a no-games day.
+
+## 2026-12-31 — Dependabot PRs merged into `railway`
+
+### Done
+- Merged into `railway`: #70 (`f0e228b`), #67 (`f4d53c3`), #61 (`25ef225`), #62 (`887266d`), #63 (`c5ab791`) and #69 (`375f686`).
+- Closed: #65 (folded into #67), #66 (python-dateutil conflict) and #68 (importlib-metadata is no longer a dependency; Dependabot closed it).
+
+### Metrics
+- Python 3.11 with #70 and #67 combined: 510 tests passed, 11 skipped; ruff and `pip check` clean; the runtime lockfile resolves for Linux.
+
+### Pending
+- #60 (TypeScript 7) is still open because of the typescript-eslint peer conflict.
+- `main` has not been updated; these merges are on `railway` only.
+
+### Next
+- Revisit #60 once typescript-eslint supports TypeScript 7.
+
+## 2026-12-31 — Railway `web` restored in production and staging
+
+### Done
+- Set `ALLOWED_ORIGINS` on `web` to the matching `thepaint` origin in each environment (it was `*`, rejected at startup) and redeployed. No app code change.
+- Fixed the frontend service name and `ALLOWED_ORIGINS` example in the Railway deployment skill.
+
+### Metrics
+- `/v1/health` returns 200 in both environments (`database: ok`, `redis: error`); production player history and predict endpoints answer.
+
+### Pending
+- `Redis` is not deployed: caching is off and rate limits are per-process.
+- Staging `thepaint` calls `web-staging-4c591`, but staging `web` is `web-staging-5226`.
+
+### Next
+- Set `VITE_API_URL` on staging `thepaint` to the staging `web` domain and redeploy it.
+
+## 2026-12-31 — Dependabot PR triage, polars 2.2.0
+
+### Done
+- Bumped `polars` 1.42.1 -> 2.2.0 and `polars-runtime-32` 1.42.1 -> 2.2.0 together. polars pins its runtime to the same version, so Dependabot's two separate PRs (#67, #65) could not resolve on their own. #65 was folded into #67 and closed. No Python file in the repo imports polars.
+- #66 (python-dateutil 4.0.0) closed: graphene 3.4.3 requires `python-dateutil<3`.
+- #70 (minor-and-patch group): lockfiles recompiled so it resolves. `tenacity` stays at 9.1.4 (google-genai 2.10.0 requires `<9.2.0`) and `graphql-core` goes to 3.2.15 rather than 3.3.2 (graphene 3.4.3 requires `<3.3`).
+- Requested Dependabot rebases on #60, #61, #62, #63, #68 and #69. Their audit failures were the lightgbm advisory that #71 handles; #60 also has a TypeScript 7 peer conflict with typescript-eslint.
+
+### Metrics
+- Python 3.11 with the combined polars lockfile: 510 tests passed, 11 skipped; ruff and `pip check` clean; both lockfiles resolve for Linux.
+
+### Pending
+- #60 (TypeScript 7) waits for typescript-eslint to support it.
+- The other open PRs from this triage were merged or closed later the same day (see "Dependabot PRs merged into `railway`" above).
+
+### Next
+- Recompiling the lockfiles on `railway` drops stale `pytz` and `pandas` marker lines; #70 included that cleanup.
+
+## 2026-12-31 — Season backfill applied, idle services stopped, lightgbm advisory
+
+### Done
+- Ran `scripts/backfill_espn_game_logs.py --apply` against production (stats through 2026-12-30).
+- Stopped the `mlb-backfill-oneoff` deployments in production and staging (each was deployed although the job is one-off) and set their watch pattern to `manual-redeploy-only/**` so pushes do not restart them. Clear the watch pattern to re-enable.
+- CI: `pip-audit` ignores CVE-2026-92786 (lightgbm <= 4.7.0, no fixed release; not reachable, models are only loaded from files in the image).
+- CI: bumped `es-toolkit` 1.45.1 -> 1.54.0 in the dashboard lockfile to clear GHSA-mc5p-3gj7-h877 (high, fix available). Install, lint and build pass.
+
+### Metrics
+- 496 games, 996 team log rows (inserted or repaired), 10,928 player log rows and 89 players added.
+- Production totals: 13,796 games, 165,447 player logs.
+
+### Pending
+- 3 player log rows not written: Tyreke Key (ESPN 4279143) and Rafael Castro (ESPN 4684443) have no NBA player ID mapping yet.
+- Crons remain disabled; production `web` is still failed.
+
+### Next
+- Add the two player IDs to the fallback map and re-run the backfill with `--start 2026-12-23` (the resume state from this run is not in the repo).
+- Remove the lightgbm ignore once a fixed release exists.
+
 ## 2026-12-20 — PR #25 merge readiness (railway -> main)
 
 ### Done

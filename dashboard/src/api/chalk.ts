@@ -9,9 +9,16 @@ import type {
 } from "../types/chalk";
 
 const BASE_URL = import.meta.env.VITE_API_URL || "";
+const DEFAULT_TIMEOUT_MS = 60_000;
+const FAST_TIMEOUT_MS = 10_000;
 
-async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`);
+async function fetchJson<T>(
+  path: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (!res.ok) {
     throw new Error(`API error ${res.status}: ${await res.text()}`);
   }
@@ -20,11 +27,11 @@ async function fetchJson<T>(path: string): Promise<T> {
 
 export const chalkApi = {
   getHealth(): Promise<HealthResponse> {
-    return fetchJson("/v1/health");
+    return fetchJson("/v1/health", FAST_TIMEOUT_MS);
   },
 
   getTodayGames(): Promise<TodayGamesResponse> {
-    return fetchJson("/v1/games/today");
+    return fetchJson("/v1/games/today", FAST_TIMEOUT_MS);
   },
 
   getPlayerPrediction(

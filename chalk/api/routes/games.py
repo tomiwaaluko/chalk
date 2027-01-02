@@ -20,7 +20,6 @@ from chalk.api.schemas import (
 )
 from chalk.config import settings
 from chalk.db.models import Game, Player, PlayerGameLog, Team
-from chalk.ingestion.nba_fetcher import ingest_today_scoreboard
 from chalk.predictions.player import predict_player
 
 log = structlog.get_logger()
@@ -35,10 +34,12 @@ async def get_today_games(
     session: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ) -> TodayGamesResponse:
-    """Return today's or tomorrow's games.
+    """Return today's or tomorrow's games from the database and Redis cache.
 
-    Falls back to tomorrow's slate after 11 PM ET. Returns today's date with an
-    empty ``games`` list when no current slate is available.
+    Falls back to tomorrow's slate after 11 PM ET. Does not call external scoreboard
+    APIs; the ingest cron fills the schedule. When there are no games, ``slate_status``
+    distinguishes a confirmed empty slate (``no_games``) from an unloaded one
+    (``unavailable``).
     """
     now_et = datetime.now(ET_TZ)
     today = now_et.date()
@@ -54,25 +55,6 @@ async def get_today_games(
     )
     today_games = result.scalars().all()
 
-    # If no games for today in DB, try fetching from NBA API. A short Redis
-    # lock ensures concurrent cache misses trigger at most one outbound fetch
-    # instead of stampeding the NBA API.
-    if not today_games:
-        try:
-            lock_acquired = await redis.set(f"lock:ingest:today:{today}", "1", nx=True, ex=30)
-        except Exception:
-            lock_acquired = True  # Redis down — fall through to a single direct attempt
-        if lock_acquired:
-            try:
-                count = await ingest_today_scoreboard(session, today)
-                if count > 0:
-                    result = await session.execute(
-                        select(Game).where(Game.date == today).order_by(Game.game_id)
-                    )
-                    today_games = result.scalars().all()
-            except Exception as e:
-                log.warning("auto_ingest_today_failed", error=str(e))
-
     result = await session.execute(
         select(Game).where(Game.date == tomorrow).order_by(Game.game_id)
     )
@@ -85,7 +67,6 @@ async def get_today_games(
     elif today_games:
         games, target_date = today_games, today
     else:
-        log.warning("today_games_unavailable", date=str(today))
         games, target_date = [], today
 
     summaries: list[GameSummary] = []
@@ -104,7 +85,21 @@ async def get_today_games(
             )
         )
 
-    response = TodayGamesResponse(date=target_date, games=summaries)
+    if summaries:
+        slate_status = "ok"
+    else:
+        evidence = await session.execute(
+            select(Game.game_id).where(Game.date > today).limit(1)
+        )
+        if evidence.scalar_one_or_none() is not None:
+            slate_status = "no_games"
+        else:
+            slate_status = "unavailable"
+            log.warning("today_games_unavailable", date=str(today))
+
+    response = TodayGamesResponse(
+        date=target_date, games=summaries, slate_status=slate_status
+    )
     # Don't cache empty slates — games may be ingested moments later.
     if summaries:
         await set_cached(redis, cache_key, response, ttl=300)

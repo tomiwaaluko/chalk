@@ -9,6 +9,25 @@ Never mark a task done unless tests pass and the acceptance criteria in the phas
 
 ## Current Status
 
+### Slate load failures (2027-01-02, PR #75)
+
+- [x] `/v1/games/today` reads only Redis and the database; no outside scoreboard fetch in the request
+- [x] `slate_status` added; the dashboard shows could-not-load unless `no_games` is confirmed; 10s slate timeout
+- [ ] Ingest must run to fill the slate; until it does, the dashboard shows could-not-load
+- [ ] A true no-games day can still show could-not-load unless a later game is stored. Fix: have ingest record successful runs
+
+Files: `chalk/api/routes/games.py`, `chalk/api/schemas.py`, `dashboard/src/App.tsx`, `dashboard/src/api/chalk.ts`,
+`dashboard/src/hooks/useGameSlate.ts`, `dashboard/src/types/chalk.ts`, `tests/test_api/test_games.py`, `tests/test_api/test_ratelimit.py`.
+
+### Dependabot PR triage (2026-12-31)
+
+- [x] polars and polars-runtime-32 bumped to 2.2.0 together (#67; #65 folded in). Files: `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`
+- [x] #66 closed (python-dateutil 4 conflicts with graphene)
+- [x] #70 lockfiles recompiled (tenacity 9.1.4, graphql-core 3.2.15)
+- [x] Merged into `railway`: #70, #67 and the rebased dashboard PRs #61, #62, #63, #69
+- [x] #68 closed (importlib-metadata is no longer a dependency)
+- [ ] #60 TypeScript 7: still open, blocked on typescript-eslint peer range
+
 ### PR #25 merge readiness (2026-12-20, `railway` -> `main`)
 
 Done:
@@ -27,8 +46,9 @@ Files: `chalk/ingestion/odds_fetcher.py`, `chalk/ingestion/seed.py`, `chalk/pred
 three handoff scripts, `.claude/commands/*.md`, `.claude/templates/*.md`, `docs/ACCURACY_PLAN.md`, tests.
 
 Open:
-- [ ] Railway staging `web` fails to start until `ALLOWED_ORIGINS` no longer contains `*` (operator)
-- [ ] Production `web` needs the same variable set before it deploys this code
+- [x] Railway staging `web` starts: `ALLOWED_ORIGINS` no longer `*` (2026-12-31)
+- [x] Production `web` had the same `*` value and is fixed too (2026-12-31)
+- [ ] Staging `thepaint` `VITE_API_URL` points at a domain that does not exist
 
 ### Security hardening (2026-07-26, branch `chore/security`)
 
@@ -50,7 +70,7 @@ Done:
 
 Open, needs an operator decision:
 - [ ] Confirm `TRUSTED_PROXY_HOPS=1` matches the live Railway topology
-- [ ] Set `ALLOWED_ORIGINS` explicitly in Railway (the default bakes in a localhost origin)
+- [x] Set `ALLOWED_ORIGINS` explicitly in Railway (2026-12-31)
 - [ ] Decide whether to authenticate the public API — deliberately out of scope, breaks the dashboard
 - [ ] Consider hash-pinning `models/*.joblib`; they execute code on load at web-process startup
 
@@ -60,6 +80,14 @@ Open, needs an operator decision:
 **Last Updated:** Session 12
 
 ---
+
+## Season backfill and CI advisory (2026-12-31)
+
+- [x] ESPN backfill applied to production through 2026-12-30 (no code change).
+- [x] `.github/workflows/ci.yml`: ignore CVE-2026-92786 (lightgbm, no fixed release) so the dependency audit can pass.
+- [x] Stopped both `mlb-backfill-oneoff` deployments.
+- [ ] Map Tyreke Key and Rafael Castro to NBA player IDs, then re-run the backfill.
+- [ ] Remove the audit ignore once lightgbm ships a fix.
 
 ## Dashboard redesign — landing page + board (2026-09-10)
 
